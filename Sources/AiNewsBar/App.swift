@@ -22,7 +22,8 @@ struct AiNewsBarApp: App {
         MenuBarExtra {
             RootView().environmentObject(model)
         } label: {
-            Image(nsImage: MenuIcon.image).accessibilityLabel("AiNews")
+            // An SF Symbol is a template image: the menu bar tints it.
+            Image(systemName: AppMark.symbol).accessibilityLabel("AiNews")
                 .task { await model.start() }
         }
         .menuBarExtraStyle(.window)
@@ -35,22 +36,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // set in code: a menu bar item, no Dock icon.
         NSApplication.shared.setActivationPolicy(.accessory)
     }
-}
-
-/// Three discs from the plate, as a template image so the menu bar tints it.
-@MainActor
-enum MenuIcon {
-    static let image: NSImage = {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-            NSColor.black.setStroke()
-            for (x, y, radius) in [(6.5, 7.5, 5.0), (14.0, 12.5, 2.6), (14.2, 4.6, 1.6)] {
-                let ring = NSBezierPath(ovalIn: NSRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                ring.lineWidth = 1.3
-                ring.stroke()
-            }
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
 }

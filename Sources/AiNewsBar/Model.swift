@@ -13,8 +13,25 @@ enum Tab: Int, CaseIterable, Identifiable {
         case .saved: "Saved"
         }
     }
-    /// News, Papers and GitHub share the plate and the period scale.
-    var hasPlate: Bool { self != .saved }
+    /// The same symbols mark the kind of a row in Saved.
+    var symbol: String {
+        switch self {
+        case .news: Kind.news.symbol
+        case .papers: Kind.paper.symbol
+        case .github: Kind.repo.symbol
+        case .saved: "pin"
+        }
+    }
+    /// News, Papers and GitHub share the period switch; Saved has no period.
+    var hasPeriod: Bool { self != .saved }
+}
+
+/// One source in the status list: when it last answered, and why it failed if it did.
+struct SourceLine: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let lastFetch: Date?
+    let error: String?
 }
 
 /// A headline, with the other items that carry the same story.
@@ -44,29 +61,24 @@ final class AppModel: ObservableObject {
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
 
-    @Published var hoverID: String?
     @Published var cursorID: String?
-    @Published private(set) var detail: Item?
-    @Published private(set) var detailOpen = false
-    @Published private(set) var detailOrigin = CGRect.zero
+    /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
+    /// Every source, with the outcome of the last refresh.
+    @Published private(set) var sources: [SourceLine] = []
     @Published private(set) var refreshing = false
     @Published private(set) var developed = false
     @Published var errorText: String?
     @Published private(set) var pinPulse = 0
     @Published private(set) var isOpen = false
-    /// Direction of the last tab change, for the slide.
-    private(set) var forward = true
-
-    /// True when the hover came from the plate, so the list may scroll to the row.
-    var hoverFromPlate = false
-    var rowFrames: [String: CGRect] = [:]
-    /// Set by the snapshot tool: freezes the plate at one instant.
+    /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
-    let sim = PlateSim()
+    /// Why each source failed in the last refresh; empty when every source answered.
+    private var failures: [String: String] = [:]
+    /// Demo mode fetches nothing, so it says when it last pretended to.
+    private var demoFetched = Date().addingTimeInterval(-12 * 60)
 
     private var clusters: [String: [Item]] = [:]
-    private var newsByID: [String: Item] = [:]
 
     init(demo: Bool) {
         self.demo = demo
@@ -98,8 +110,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var clock: TimeInterval { frozenTime ?? Date.timeIntervalSinceReferenceDate }
-
     // MARK: Loading
 
     func reload(animated: Bool = true) async {
@@ -114,6 +124,14 @@ final class AppModel: ObservableObject {
                 news[period] = try await store.news(period: period, now: now)
             }
             let pinned = try await store.saved()
+            var lines: [SourceLine] = []
+            for adapter in Adapters.all {
+                let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
+                lines.append(SourceLine(
+                    id: adapter.source, name: Fmt.sourceName(adapter.source),
+                    lastFetch: fetched, error: failures[adapter.source]
+                ))
+            }
             withAnimation(animated ? Motion.reload : nil) {
                 self.now = now
                 clusters = Dictionary(grouping: all.filter { $0.clusterID != nil }, by: { $0.clusterID ?? "" })
@@ -121,11 +139,10 @@ final class AppModel: ObservableObject {
                 self.papers = papers
                 self.repos = repos
                 self.news = news.mapValues(days)
-                newsByID = Dictionary(all.filter { $0.sort == .news }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
+                sources = lines
             }
-            syncPlate()
         } catch {
             report(error)
         }
@@ -199,138 +216,51 @@ final class AppModel: ObservableObject {
         Int(item.extra["stars_\(period.rawValue)"] ?? "")
     }
 
-    /// ponytail: a guess from what the store holds today. Papers: under two days old and
-    /// already past 250 upvotes. Repositories: gained 5% of their stars in a day. Replace
-    /// with a real velocity once the refresh records score history.
-    func rising(_ item: Item) -> Bool {
-        switch item.sort {
-        case .paper:
-            return now.timeIntervalSince(item.publishedAt) < 2 * 86_400 && (item.score ?? 0) >= 250
-        case .repo:
-            guard let day = Int(item.extra["stars_daily"] ?? ""), let total = Int(item.extra["stars_total"] ?? ""),
-                  total > 0 else { return false }
-            return Double(day) / Double(total) >= 0.05
-        case .news:
-            return false
-        }
-    }
-
-    /// Marks to highlight on the plate: the hovered and keyboard rows, and in News their company.
-    var hotMarks: Set<String> {
-        var hot: Set<String> = []
-        for id in [hoverID, cursorID].compactMap({ $0 }) {
-            hot.insert(id)
-            if tab == .news, let item = newsByID[id] { hot.insert("source:" + item.source) }
-        }
-        return hot
-    }
-
-    func isHot(_ item: Item) -> Bool {
-        hoverID == item.id || cursorID == item.id || (tab == .news && hoverID == "source:" + item.source)
-    }
-
-    var plateItems: [PlateItem] {
-        switch tab {
-        case .news:
-            let items = newsDays.flatMap(\.rows).map(\.item)
-            return Dictionary(grouping: items, by: \.source)
-                .map { source, items in
-                    PlateItem(id: "source:" + source, title: Fmt.sourceName(source), value: items.count,
-                              rising: false, saved: false, shape: .rules)
-                }
-                .sorted { ($0.value, $1.title) > ($1.value, $0.title) }
-        case .papers, .github:
-            return ranked.map {
-                PlateItem(id: $0.id, title: $0.title, value: value($0), rising: rising($0),
-                          saved: isSaved($0), shape: $0.sort == .repo ? .brackets : .disc)
-            }
-        case .saved:
-            return []
-        }
-    }
-
-    var plateCaption: String {
-        if refreshing { return demo ? "Exposing" : "Checking \(Adapters.all.count) sources" }
-        return switch (tab, period) {
-        case (.news, .daily): "Who published in the last 24 hours"
-        case (.news, .weekly): "Who published in the last 7 days"
-        case (.news, .monthly): "Who published in the last 30 days"
-        case (.papers, .daily): "Most upvoted on the latest day"
-        case (.papers, .weekly): "Most upvoted in the last 7 days"
-        case (.papers, .monthly): "Most upvoted in the last 30 days"
-        case (.github, _): "Most stars gained \(period.phrase)"
-        case (.saved, _): ""
-        }
-    }
-
-    private func syncPlate() {
-        if tab.hasPlate { sim.sync(plateItems, at: clock) }
-    }
+    /// When any source last answered.
+    var lastUpdated: Date? { sources.compactMap(\.lastFetch).max() }
+    var failedSources: [SourceLine] { sources.filter { $0.error != nil } }
 
     // MARK: Navigation
 
     func select(_ tab: Tab) {
         guard tab != self.tab else { return }
-        forward = tab.rawValue > self.tab.rawValue
-        hoverID = nil
         cursorID = nil
         withAnimation(Motion.tab) { self.tab = tab }
-        syncPlate()
     }
 
     func select(_ period: Period) {
         guard period != self.period else { return }
-        hoverID = nil
         cursorID = nil
         withAnimation(Motion.period) { self.period = period }
-        syncPlate()
     }
 
-    func toggleCluster(_ id: String) {
+    /// Unfolds a row in place, or folds it back.
+    func toggleExpanded(_ id: String) {
         withAnimation(Motion.unfold) {
             if expanded.remove(id) == nil { expanded.insert(id) }
         }
-    }
-
-    /// A tap on a company mark jumps to its newest headline.
-    func plateTapped(_ markID: String) {
-        if let item = ranked.first(where: { $0.id == markID }) {
-            openDetail(item)
-        } else if let first = newsDays.flatMap(\.rows).map(\.item).first(where: { "source:" + $0.source == markID }) {
-            cursorID = first.id
-        }
-    }
-
-    func openDetail(_ item: Item) {
-        if NSEvent.modifierFlags.contains(.command) { return openURL(item) }
-        let fallback = CGRect(x: Layout.popover.width / 2 - 20, y: Layout.popover.height / 2 - 20, width: 40, height: 40)
-        detailOrigin = sim.frame(of: item.id).map {
-            tab.hasPlate ? $0.offsetBy(dx: Layout.plateOrigin.x, dy: Layout.plateOrigin.y) : fallback
-        } ?? rowFrames[item.id] ?? fallback
-        detail = item
-        detailOpen = false
-        // The sheet has to exist at its origin for one frame before it can grow from it.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
-            withAnimation(Motion.sheetOpen) { self.detailOpen = true }
-        }
-    }
-
-    func closeDetail() {
-        withAnimation(Motion.sheetClose) { detailOpen = false }
     }
 
     func openURL(_ item: Item) {
         if let url = URL(string: item.url) { NSWorkspace.shared.open(url) }
     }
 
-    // MARK: Popover lifecycle and developing
+    func openDiscussion(_ item: Item) {
+        if let url = item.discussionURL.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: Popover lifecycle
 
     func opened() {
         guard !isOpen else { return }
         isOpen = true
         guard frozenTime == nil else { return }
-        develop()
+        // The entrance plays from the first frame the popover is on screen.
+        developed = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(30))
+            self.developed = true
+        }
         Task {
             await reload(animated: false)
             await refreshIfDue(minimumAge: Constants.openRefreshMinimumAge)
@@ -341,16 +271,6 @@ final class AppModel: ObservableObject {
         guard frozenTime == nil else { return }
         isOpen = false
         developed = false
-    }
-
-    /// The signature moment: everything comes up out of the blue, largest mark first.
-    private func develop() {
-        developed = false
-        sim.developAll(at: clock)
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(30))
-            self.developed = true
-        }
     }
 
     // MARK: Refresh
@@ -364,7 +284,7 @@ final class AppModel: ObservableObject {
         } catch {
             errorText = "Refresh did not finish (\(error)). Check the connection and try Refresh again."
         }
-        // Keep the exposure on screen long enough to read as one.
+        // Keep the turning symbol on screen long enough to read as one refresh.
         let remaining = 1.1 - Date().timeIntervalSince(started)
         if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
         await reload()
@@ -372,19 +292,23 @@ final class AppModel: ObservableObject {
     }
 
     /// REFRESH HOOK. The one place the UI asks for new data: the core refresh, which runs
-    /// off the main actor. A source that fails does not fail the refresh; it is named in the
-    /// notice. In demo mode nothing is fetched: the seeded data is nudged instead, so the
+    /// off the main actor. A source that fails does not fail the refresh; the footer counts
+    /// the failures and the status list names them. In demo mode nothing is fetched: the seeded data is nudged instead, so the
     /// refresh animation has something to show.
     private func runRefresh() async throws {
         guard let store else { return }
-        if demo { return try await DemoData.simulateRefresh(store, now: Date()) }
+        if demo {
+            try await DemoData.simulateRefresh(store, now: Date())
+            return demoFetched = Date()
+        }
         lastAttempt = Date()
         let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all)
-        let failed = summary.sources.filter { $0.error != nil }.map { Fmt.sourceName($0.source) }
-        if failed.count == summary.sources.count {
+        failures = Dictionary(
+            summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if failures.count == summary.sources.count {
             errorText = "No source answered. Check the connection, then try Refresh again."
-        } else if !failed.isEmpty {
-            errorText = "\(failed.formatted(.list(type: .and))) did not answer this time. Everything else is up to date."
         }
     }
 
@@ -419,7 +343,6 @@ final class AppModel: ObservableObject {
                 saved.removeAll { $0.id == item.id }
             }
         }
-        syncPlate()
         Task {
             do {
                 try await store.setSaved(pin, id: item.id)
@@ -432,34 +355,28 @@ final class AppModel: ObservableObject {
 
     // MARK: Keyboard
 
-    /// Arrow keys move through the list, return opens, P pins, space unfolds a story,
-    /// D, W and M pick the period, R refreshes, escape closes the detail.
+    /// Arrow keys move through the list and between tabs, return opens the link, P pins,
+    /// space unfolds a row, D, W and M pick the period, R refreshes, escape folds
+    /// everything back.
     func handle(_ press: KeyPress) -> Bool {
-        if detailOpen, let detail {
-            switch press.key {
-            case .escape: closeDetail()
-            case .return: openURL(detail)
-            default:
-                guard press.characters == "p" else { return true }
-                togglePin(detail)
-            }
-            return true
-        }
         let current = cursorList.first { $0.id == cursorID }
         switch press.key {
         case .downArrow: moveCursor(1)
         case .upArrow: moveCursor(-1)
         case .rightArrow: if let next = Tab(rawValue: tab.rawValue + 1) { select(next) }
         case .leftArrow: if let previous = Tab(rawValue: tab.rawValue - 1) { select(previous) }
-        case .return: if let current { openDetail(current) }
-        case .space: if let current, !others(for: current).isEmpty { toggleCluster(current.id) }
+        case .return: if let current { openURL(current) }
+        case .space: if let current { toggleExpanded(current.id) }
+        case .escape:
+            guard !expanded.isEmpty else { return false }
+            withAnimation(Motion.unfold) { expanded = [] }
         default:
             switch press.characters {
             case "p": if let current { togglePin(current) }
             case "r": Task { await refresh() }
-            case "d" where tab.hasPlate: select(Period.daily)
-            case "w" where tab.hasPlate: select(Period.weekly)
-            case "m" where tab.hasPlate: select(Period.monthly)
+            case "d" where tab.hasPeriod: select(Period.daily)
+            case "w" where tab.hasPeriod: select(Period.weekly)
+            case "m" where tab.hasPeriod: select(Period.monthly)
             default: return false
             }
         }
@@ -476,20 +393,18 @@ final class AppModel: ObservableObject {
     // MARK: Snapshot support
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
-    func pose(tab: Tab, period: Period = .weekly, hover: String? = nil, detail: Item? = nil, expanded: Set<String> = []) {
+    func pose(
+        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = []
+    ) {
         self.tab = tab
         self.period = period
-        hoverID = hover
-        cursorID = nil
+        cursorID = cursor
         self.expanded = expanded
         developed = true
         isOpen = true
-        sim.reset()
-        syncPlate()
-        sim.developAll(at: clock - 10)
-        self.detail = detail
-        detailOpen = detail != nil
-        if let detail { detailOrigin = sim.frame(of: detail.id) ?? .zero }
+        sources = sources.map {
+            SourceLine(id: $0.id, name: $0.name, lastFetch: $0.lastFetch, error: failing.contains($0.id) ? "no answer" : nil)
+        }
     }
 }
 
@@ -506,30 +421,17 @@ enum Fmt {
         return "\((n + 500) / 1000)k"
     }
 
-    private static let relative: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return formatter
-    }()
-
+    /// 12m ago, 3h ago, 5d ago.
     static func ago(_ date: Date, now: Date) -> String {
-        now.timeIntervalSince(date) < 60 ? "just now" : relative.localizedString(for: date, relativeTo: now)
-    }
-
-    private static let dayFormat: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
-        return formatter
-    }()
-
-    static func day(_ day: Date) -> String {
-        if Calendar.current.isDateInToday(day) { return "Today" }
-        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return dayFormat.string(from: day)
+        let seconds = Int(now.timeIntervalSince(date))
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(seconds / 60)m ago" }
+        if seconds < 86_400 { return "\(seconds / 3600)h ago" }
+        return "\(seconds / 86_400)d ago"
     }
 
     private static let names = [
-        "openai": "OpenAI", "deepmind": "Google DeepMind", "google_deepmind": "Google DeepMind",
+        "openai": "OpenAI", "deepmind": "DeepMind", "google_deepmind": "DeepMind",
         "google_ai": "Google AI", "google": "Google AI", "mistral": "Mistral",
         "hf_blog": "Hugging Face", "huggingface": "Hugging Face", "huggingface_blog": "Hugging Face",
         "nvidia": "NVIDIA", "anthropic": "Anthropic", "meta_ai": "Meta AI", "meta": "Meta AI",
