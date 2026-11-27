@@ -80,6 +80,14 @@ func differentStoriesDoNotCluster(a: String, b: String) {
     #expect(Dedupe.cluster([news, paper]).isEmpty)
 }
 
+@Test func repositoriesNeverCluster() {
+    // Same tokens, same kind, same day: news would cluster, repositories do not.
+    let a = item("anthropics/skills", kind: .repo)
+    let b = item("Anthropics-Skills/skills", kind: .repo)
+    #expect(Dedupe.similarity(a.title, b.title) >= Constants.clusterSimilarityThreshold)
+    #expect(Dedupe.cluster([a, b]).isEmpty)
+}
+
 @Test func chainsShareOneClusterEvenAcrossTheDaySpan() {
     // a~b and b~c match; a and c are 5 days apart and never compared directly.
     let a = item("Introducing Gemini 3", key: "a", ageDays: 6)
