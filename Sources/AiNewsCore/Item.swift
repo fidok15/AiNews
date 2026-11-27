@@ -15,7 +15,7 @@ public struct Item: Sendable, Codable, Equatable {
     public var url: String           // canonical URL
     public var summary: String?      // abstract or feed description
     public var publishedAt: Date
-    public var score: Int?           // HF upvotes, GitHub stars; nil for news
+    public var score: Int?           // HF upvotes, GitHub stars, HN points; nil for company news
     public var extra: [String: String] // arxiv_id, github_url, github_stars, authors...
     public var fetchedAt: Date
     public var saved: Bool

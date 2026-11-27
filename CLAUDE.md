@@ -54,7 +54,7 @@ public struct Item: Sendable, Codable, Equatable {
     public var url: String           // canonical URL
     public var summary: String?      // abstract, feed or repository description
     public var publishedAt: Date     // repositories: first seen trending
-    public var score: Int?           // HF upvotes, GitHub stars; nil for news
+    public var score: Int?           // HF upvotes, GitHub stars, HN points; nil for company news
     public var extra: [String: String] // arxiv_id, github_url, github_stars, authors...
     public var fetchedAt: Date
     public var saved: Bool
@@ -67,6 +67,11 @@ A repository (`kind = .repo`) has title `owner/name`, url
 `language` (when GitHub shows one), `stars_total`, `forks`, and `stars_daily` /
 `stars_weekly` / `stars_monthly`, the stars gained in that period. A period's
 key is present only while the repository is on that period's trending page.
+
+A Hacker News story is `kind = .news` with `score` = points and in `extra`:
+`hn_url` (the discussion), `hn_points`, `hn_comments`, `hn_author`. The keys
+carry the community's prefix so they can sit on a row that a company source
+owns (Dedupe rule 1) and a second community could add its own next to them.
 
 Every source is an adapter behind one protocol. Adding a company means adding
 one adapter and registering it; nothing else changes.
@@ -120,7 +125,12 @@ repositories, see "Trending is a snapshot" below.
    uses it as the cutoff. Rounding to the day matters because several sources
    stamp items at midnight UTC.
 2. **Upsert.** `ON CONFLICT(url) DO UPDATE` refreshes `score`, `fetched_at`
-   and `extra` only. It never touches `saved` or `cluster_id`.
+   and `extra` only. It never touches `saved` or `cluster_id`. For news the
+   refresh merges instead of replacing, because a company and a community can
+   store the same url (Dedupe rule 1): `extra` is merged key by key
+   (`json_patch`), a missing score does not erase a stored one, and the
+   publisher's source, title, summary and date replace a community post's.
+   Papers and repositories keep the plain replace.
 3. **Cleanup spares saved items.**
    `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
@@ -152,8 +162,10 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   was featured. Daily is the most recent featured day that has any papers,
   not the last 24 hours (a weekend or an early morning UTC has none).
 - News: `Store.news(period:)`, all `kind='news'` of the period, newest first.
-  News has no popularity score, so a period is only a time filter and there
-  is no cap. Daily starts at midnight UTC of the day that 24 hours ago falls
+  A period is only a time filter and there is no cap: company posts have no
+  score, and the points threshold in the Hacker News adapter is what keeps
+  weak stories out. Items carry `score` and the `hn_*` keys so the interface
+  can show points and link the discussion. Daily starts at midnight UTC of the day that 24 hours ago falls
   in, because some sources give dates at day precision. Old saved news is in
   Saved only.
 - Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
@@ -179,10 +191,17 @@ constants in one place (`Constants`).
 | NVIDIA | RSS `blogs.nvidia.com/feed/` | |
 | Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
 | GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
+| Hacker News | JSON `hn.algolia.com/api/v1/search_by_date` | official Algolia API; stories of all of tech, so the search is the AI filter: one OR query (`optionalWords`) over the terms in `HackerNewsAdapter.terms`, title only, whole words (`queryType=prefixNone`), no typo tolerance, `points>=200`; the adapter repeats the title check; about 160 stories per 30 days, roughly 40% of them opinion and Show HN rather than news; no validators |
 | Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
 
 Prefer the most stable method available: JSON API, then RSS, then sitemap,
 then HTML. No headless browser.
+
+Not sources: X and Instagram cannot be read without a paid API or breaking
+their terms. Reddit refuses unauthenticated clients (checked 2026-11-27:
+`top.json` answers `403`, old.reddit.com redirects to the login page, `.rss`
+answers `404`); it would need an OAuth app on the user's own account. Hacker
+News stands in for all three as the community source.
 
 ## Being a polite, cheap client
 
@@ -192,6 +211,9 @@ then HTML. No headless browser.
 - HF Papers is fetched per day: the whole window on the first run (31
   requests), afterwards only the last 3 days (upvotes still move there) plus
   any days missed since the last fetch. Older days are fetched once.
+- Hacker News is 1 request per refresh: the whole window on the first run,
+  afterwards only stories created in the last 3 days (points still move
+  there) plus any days missed since the last fetch.
 - Anthropic opens only articles whose sitemap `lastmod` is newer than the
   last successful fetch, at most 60 per refresh.
 - GitHub trending is 3 conditional requests per refresh. When some pages
@@ -209,12 +231,19 @@ Duplicates are grouped, never deleted.
 
 1. **Canonical key (exact).** Papers: `arxiv_id`. News: normalised URL (lower
    case host, no `utm_*` or other tracking params, no fragment, no trailing
-   slash).
+   slash). A Hacker News story that links to an article a company source
+   stores has the same key, so both are one row: the company's (its source,
+   title, summary, date) with the community's `score` and `hn_*` keys
+   attached. The upsert does this (Storage rule 2), in either arrival order,
+   and a later fetch of one side never wipes the other's fields. A story
+   whose link no company source stores stays a `hackernews` row.
 2. **Title similarity (fuzzy).** Normalise (lower case, strip punctuation and
    filler such as "introducing", "announcing"), then token Jaccard. Compare
    only items published within 3 days of each other. Matches share a
    `clusterID`; the earliest published item is the cluster's lead and its id
-   is the cluster id. Repositories are never compared: `owner/name` titles
+   is the cluster id. This is also what groups a Hacker News story with a
+   company post about the same thing under a different URL (a blog.google
+   link next to the DeepMind feed entry). Repositories are never compared: `owner/name` titles
    say nothing about two repositories being the same thing.
 
 Embeddings are deliberately not built. Add them only if fuzzy matching is

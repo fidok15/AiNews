@@ -57,7 +57,8 @@ private func state(lastFetch: Date?) -> SourceState {
         #expect(item.fetchedAt == now)
         #expect(item.saved == false)
         #expect(item.extra == [
-            "hn_url": "https://news.ycombinator.com/item?id=50289418", "num_comments": "441", "author": "kuberwastaken",
+            "hn_url": "https://news.ycombinator.com/item?id=50289418", "hn_points": "1732", "hn_comments": "441",
+            "hn_author": "kuberwastaken",
         ])
         #expect(result.etag == nil && result.lastModified == nil)
     }

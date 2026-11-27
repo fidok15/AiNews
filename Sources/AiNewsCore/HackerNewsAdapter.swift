@@ -110,9 +110,12 @@ public struct HackerNewsAdapter: SourceAdapter {
         let discussion = "https://news.ycombinator.com/item?id=\(id)"
         // Text posts (Ask HN, Tell HN) have no link: the discussion is the article.
         let link = (hit["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? discussion
+        // Keyed by community (`hn_`), so the numbers survive on a row that a company source
+        // owns and that another community may attach to as well (see `Store.upsert`).
         var extra = ["hn_url": discussion]
-        extra["num_comments"] = (hit["num_comments"] as? Int).map(String.init)
-        extra["author"] = hit["author"] as? String
+        extra["hn_points"] = (hit["points"] as? Int).map(String.init)
+        extra["hn_comments"] = (hit["num_comments"] as? Int).map(String.init)
+        extra["hn_author"] = hit["author"] as? String
 
         return Item(
             // The link as given: URL normalisation happens later, in one shared place.
