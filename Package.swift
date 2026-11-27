@@ -7,10 +7,20 @@ let package = Package(
     products: [
         .library(name: "AiNewsCore", targets: ["AiNewsCore"]),
         .executable(name: "ainews", targets: ["ainews"]),
+        .executable(name: "AiNewsBar", targets: ["AiNewsBar"]),
     ],
     targets: [
         .target(name: "AiNewsCore"),
         .executableTarget(name: "ainews", dependencies: ["AiNewsCore"]),
+        // The menu bar app. SwiftUI, no bundle: see "UI design" in CLAUDE.md.
+        .executableTarget(name: "AiNewsBar", dependencies: ["AiNewsCore"]),
+        .testTarget(
+            name: "AiNewsBarTests",
+            dependencies: ["AiNewsBar", "AiNewsCore"],
+            swiftSettings: [.unsafeFlags([
+                "-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing",
+            ])]
+        ),
         .testTarget(
             name: "AiNewsCoreTests",
             dependencies: ["AiNewsCore"],

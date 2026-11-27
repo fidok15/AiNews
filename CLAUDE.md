@@ -256,3 +256,61 @@ shown to miss real duplicates.
 - Parsers get a test with a real captured fixture under
   `Tests/AiNewsCoreTests/Fixtures/`. Tests never hit the network.
 - Commit only when the user asks.
+
+## UI design
+
+The menu bar app is the `AiNewsBar` target (`Sources/AiNewsBar/`), tested by
+`AiNewsBarTests`.
+
+```
+swift run AiNewsBar                    # the real database
+swift run AiNewsBar --demo             # a temporary database seeded with invented items
+swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
+AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
+```
+
+How it runs without Xcode: a SwiftPM executable whose `App` has one
+`MenuBarExtra` scene with the window style; the app delegate sets the
+`.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
+no Info.plist, no Dock icon). Quit is in the popover's context menu.
+
+`@State` is a macro in this SDK and its compiler plugin ships with Xcode only.
+Use `@Stored` (a typealias of the `State` property wrapper, in `Theme.swift`)
+instead. `@StateObject`, `@Environment`, `@FocusState` and `@Namespace` are
+fine.
+
+Structure: four tabs, News, Papers, GitHub, Saved. The first three share one
+period switch (Daily, Weekly, Monthly, default Weekly) and one plate: the
+period's items drawn as marks whose area is proportional to their number
+(upvotes, stars gained, headlines per company). The popover is 420 by 640.
+
+**The visual direction is not settled.** The first one, "cyanotype", was
+rejected by the user and a new one is being chosen; what is in the code is
+that first pass, kept only so the app builds and runs. Styling is isolated so
+that it can be replaced without touching the logic:
+
+- `Theme.swift`: the palette (`Theme.dark`, `Theme.light`), the type roles
+  (`Face`), every animation and physical constant (`Motion`), and the fixed
+  geometry (`Layout`). Views ask for a role, never a font, size or curve.
+- `PlateArt.swift`: everything drawn: the marks on the plate (`PlateArt`), the
+  kind glyphs (`KindGlyph`) and the pin (`PinMark`).
+- `Views.swift`: composition of rows, cards, the detail sheet and the header.
+
+Logic that a redesign should not need to touch: `Model.swift` (state, store
+and refresh wiring, pinning, keyboard), `Plate.swift` (the mark simulation,
+hit testing and gestures), `Kinds.swift`, `DemoData.swift`, `Snapshot.swift`,
+`App.swift`.
+
+Rules that hold for any direction:
+
+- Text contrast is checked in `AiNewsBarTests` for both appearances; keep
+  every text colour at 4.5:1 or better on both grounds.
+- Copy is plain and sentence case, and buttons say what they do ("Open
+  paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
+- Respect Reduce Motion: movement becomes a short cross-fade and the plate
+  stops drifting.
+- Keyboard: arrows move through the list and between tabs, return opens, P
+  pins, space unfolds a story, D, W and M pick the period, R refreshes, escape
+  closes the detail. Rows, marks and controls carry VoiceOver labels.
+- Look at the work: `--snapshot` renders offscreen and needs no screen
+  recording permission. The images in `docs/design/` come from it.
