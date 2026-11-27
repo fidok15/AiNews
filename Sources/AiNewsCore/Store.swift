@@ -99,11 +99,34 @@ public actor Store {
         return Int(sqlite3_changes(db))
     }
 
-    /// Papers view: papers in the window with more upvotes than the threshold, best first.
-    public func papers(now: Date = Date()) throws -> [Item] {
-        try items(
-            "WHERE kind = 'paper' AND score > ? AND published_at >= ? ORDER BY score DESC, published_at DESC",
-            [Constants.paperUpvoteThreshold, Constants.windowStart(now: now).timeIntervalSince1970]
+    /// Papers view: the most upvoted papers of the period, best first, at most
+    /// `Constants.paperListLimit`. Periods go by `published_at`, the day a paper was featured.
+    ///
+    /// Daily is the most recent featured day in the window that has any papers, not the
+    /// last 24 hours: every paper is stamped at midnight UTC and a weekend or an early
+    /// morning has none.
+    public func papers(period: PaperPeriod, now: Date = Date()) throws -> [Item] {
+        let filter: String
+        let start: Date
+        switch period {
+        case .daily:
+            filter = """
+                CAST(published_at / 86400 AS INTEGER) = (
+                    SELECT CAST(MAX(published_at) / 86400 AS INTEGER) FROM items
+                    WHERE kind = 'paper' AND published_at >= ?
+                )
+                """
+            start = Constants.windowStart(now: now)
+        case .weekly:
+            filter = "published_at >= ?"
+            start = Constants.dayStart(daysBefore: Constants.paperWeekDays, now: now)
+        case .monthly:
+            filter = "published_at >= ?"
+            start = Constants.dayStart(daysBefore: Constants.paperMonthDays, now: now)
+        }
+        return try items(
+            "WHERE kind = 'paper' AND \(filter) ORDER BY score DESC, published_at DESC LIMIT ?",
+            [start.timeIntervalSince1970, Constants.paperListLimit]
         )
     }
 

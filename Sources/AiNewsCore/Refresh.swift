@@ -28,6 +28,7 @@ public enum Refresh {
         adapters: [any SourceAdapter],
         now: Date = Date()
     ) async throws -> RefreshSummary {
+        // Rounded down to the start of its UTC day; cleanup below uses the same cutoff.
         let since = Constants.windowStart(now: now)
         let sources = await withTaskGroup(of: (Int, RefreshSummary.SourceResult).self) { group in
             for (index, adapter) in adapters.enumerated() {

@@ -6,7 +6,8 @@ import Testing
 private func date(_ iso: String) -> Date { try! Date(iso, strategy: .iso8601) }
 
 private let now = date("2026-11-27T15:00:00Z")
-private let since = Constants.windowStart(now: now)  // 2026-11-20T15:00:00Z
+// A short window keeps the day lists readable; the adapter takes any `since`.
+private let since = date("2026-11-20T15:00:00Z")
 private let adapter = HFPapersAdapter(now: { now })
 
 private let fixture = try! Data(
@@ -90,6 +91,21 @@ private func state(lastFetch: Date?) -> SourceState {
     _ = try await adapter.fetch(since: since, http: http, state: state(lastFetch: now.addingTimeInterval(-3600)))
     #expect(HFPapersAdapter.refetchDays == 3)
     #expect(await http.days == ["2026-11-25", "2026-11-26", "2026-11-27"])
+}
+
+@Test func hfRealWindowIsThirtyOneRequestsOnceThenThree() async throws {
+    let window = Constants.windowStart(now: now)
+    var http = FakeHTTP(["2026-10-28": .body(Data(#"[{"paper":{"id":"2610.00001","title":"First day"}}]"#.utf8))])
+    let first = try await adapter.fetch(since: window, http: http, state: nil)
+    #expect(await http.days.count == 31)
+    #expect(await http.days.first == "2026-10-28")
+    #expect(await http.days.last == "2026-11-27")
+    // Stamped at midnight UTC of the first day: kept because `since` is that midnight.
+    #expect(first.items.map(\.title) == ["First day"])
+
+    http = FakeHTTP()
+    _ = try await adapter.fetch(since: window, http: http, state: state(lastFetch: now.addingTimeInterval(-3600)))
+    #expect(await http.days.count == 3)
 }
 
 @Test func hfFetchAfterAGapAlsoRequestsTheMissedDays() async throws {
