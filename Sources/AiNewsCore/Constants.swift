@@ -6,6 +6,8 @@ public enum Constants {
     public static let windowDays = 30
     /// Each Papers list (daily, weekly, monthly) shows at most this many papers.
     public static let paperListLimit = 10
+    /// Each Repos list shows at most this many repositories.
+    public static let repoListLimit = 10
     /// How far back the weekly and monthly lists reach.
     public static let weekDays = 7
     public static let monthDays = 30

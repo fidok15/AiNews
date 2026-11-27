@@ -93,14 +93,14 @@ public struct AnthropicAdapter: SourceAdapter {
     }
 }
 
-/// Thrown by the two scraping adapters (Anthropic, Meta AI) when a page is not what they expect.
+/// Thrown by the scraping adapters (Anthropic, Meta AI, GitHub trending) when a page is not what they expect.
 public struct ScrapeError: Error, CustomStringConvertible, LocalizedError, Equatable {
     public let description: String
     public var errorDescription: String? { description }
     init(_ description: String) { self.description = description }
 }
 
-/// Regex helpers shared by the two scraping adapters.
+/// Regex helpers shared by the scraping adapters.
 enum ScrapedHTML {
     /// The capture groups of every match of `pattern`, in document order.
     static func matches(_ pattern: String, in text: String) -> [[String]] {

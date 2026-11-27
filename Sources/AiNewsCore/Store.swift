@@ -90,13 +90,45 @@ public actor Store {
     }
 
     /// Deletes unsaved items that fell out of the window. Returns how many were deleted.
+    ///
+    /// For repositories the window is the current trending snapshot, not 30 days: an
+    /// unsaved repository goes as soon as a newer snapshot does not contain it, and stays
+    /// as long as it is trending, however long ago it was first seen.
     @discardableResult
     public func cleanup(now: Date = Date()) throws -> Int {
         try run(
-            "DELETE FROM items WHERE published_at < ? AND saved = 0",
+            """
+            DELETE FROM items WHERE saved = 0 AND (
+                (kind != 'repo' AND published_at < ?)
+                OR (kind = 'repo' AND fetched_at < \(Self.snapshot))
+            )
+            """,
             [Constants.windowStart(now: now).timeIntervalSince1970]
         )
         return Int(sqlite3_changes(db))
+    }
+
+    /// `fetched_at` of the newest trending snapshot. One fetch stamps every repository it
+    /// returns with the same time, and a 304 writes nothing, so the newest rows are exactly
+    /// what the pages showed when they last changed.
+    private static let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo')"
+
+    /// Repos view: the repositories on GitHub's trending page of the period, at most
+    /// `Constants.repoListLimit`, most stars gained in the period first.
+    ///
+    /// Only the current snapshot counts, so a repository that left the page (kept because
+    /// it is saved) or left only this period's page (no `stars_<period>` key any more) is
+    /// not listed. A snapshot from before the 30 day window is not shown at all.
+    public func repos(period: Period, now: Date = Date()) throws -> [Item] {
+        let gained = "CAST(json_extract(extra, '$.stars_\(period.rawValue)') AS INTEGER)"
+        return try items(
+            """
+            WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) AND fetched_at >= ?
+                AND \(gained) IS NOT NULL
+            ORDER BY \(gained) DESC, score DESC LIMIT ?
+            """,
+            [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit]
+        )
     }
 
     /// Papers view: the most upvoted papers of the period, best first, at most
