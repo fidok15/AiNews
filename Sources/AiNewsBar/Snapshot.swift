@@ -4,8 +4,9 @@ import SwiftUI
 /// `AiNewsBar --snapshot <dir>`: renders the main states of the popover to PNG, in both
 /// appearances, from the demo data (or from the database AINEWS_DB names). It draws an
 /// offscreen hosting view into a bitmap, so it needs no screen recording permission.
-/// Materials and Liquid Glass do not draw offscreen: the popover is staged on a painted
-/// wallpaper, with a flat colour standing in for the blurred desktop behind the glass.
+/// Liquid Glass does not draw offscreen: the popover is staged on a painted wallpaper with
+/// a flat colour where its glass would be, and the glass buttons show their symbols only.
+/// The renders check layout, type and colour; the glass itself has to be seen live.
 @MainActor
 enum Snapshot {
     static func run(directory: String) -> Never {
@@ -55,6 +56,8 @@ enum Snapshot {
         try await shoot("papers-abstract")
         model.pose(tab: .papers, period: .monthly)
         try await shoot("papers-monthly")
+        model.pose(tab: .papers, period: .monthly, topic: "llm")
+        try await shoot("papers-topic")
         model.pose(tab: .github)
         try await shoot("github")
         model.pose(tab: .saved)
@@ -93,13 +96,15 @@ enum Snapshot {
 private struct Stage: View {
     static let margin: CGFloat = 36
     static let size = CGSize(width: Layout.popover.width + margin * 2, height: Layout.popover.height + margin * 2)
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         ZStack {
             Wallpaper()
             RootView()
-                .environment(\.standIn, true)
+                .background((scheme == .dark ? Theme.dark : Theme.light).solid.c.opacity(0.7))
+                .containerShape(shape)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 1))
                 .shadow(color: .black.opacity(0.35), radius: 18, y: 8)

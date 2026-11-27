@@ -3,22 +3,36 @@ import Foundation
 import Testing
 @testable import AiNewsBar
 
-/// Glass has no fixed ground, so text is checked where it is hardest to read: over the
-/// wallpaper that works against it (white under dark glass, black under light), and on the
-/// solid ground of Reduce Transparency.
-@Test func textPassesContrastOnGlassAndOnTheSolidGround() {
+/// Text is the system's label colours on the system's glass, so its contrast is the
+/// system's to keep. The chips are the colours made here: they are checked on the solid
+/// ground the glass becomes under Reduce Transparency and Increase Contrast.
+@Test func chipsPassContrastOnTheSolidGround() {
     for theme in [Theme.dark, .light] {
-        for ground in [theme.hardestGround, theme.solid] {
-            #expect(theme.ink.contrast(ground) >= 4.5)
-            #expect(ground.under(theme.ink, theme.dim).contrast(ground) >= 4.5)
-            for tint in Tint.all {
-                let chip = ground.under(tint, theme.chipFill)
-                #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
-            }
+        #expect(theme.ink.contrast(theme.solid) >= 4.5)
+        for tint in Tint.all {
+            let chip = theme.solid.under(tint, theme.chipFill)
+            #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
         }
-        #expect(theme.onAccent.contrast(theme.accent) >= 4.5)
-        #expect(theme.onCapsule.contrast(theme.capsule) >= 4.5)
     }
+}
+
+@MainActor @Test func topicsFilterPapersAndClear() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.select(Tab.papers)
+    let all = model.entries
+    // Every demo paper carries one to three topics, each with a display name.
+    #expect(all.allSatisfy { (1...3).contains(Topics.keys($0.item).count) })
+    #expect(Topics.name("efficiency") == "Edge and efficiency")
+    let topic = try #require(all.compactMap { Topics.keys($0.item).first }.first { key in all.contains { !Topics.keys($0.item).contains(key) } })
+    model.filter(topic: topic)
+    #expect(!model.entries.isEmpty && model.entries.count < all.count)
+    #expect(model.entries.allSatisfy { Topics.keys($0.item).contains(topic) })
+    #expect(model.entries.map(\.rank) == Array(1...model.entries.count))
+    // The same topic again clears the filter.
+    model.filter(topic: topic)
+    #expect(model.entries.count == all.count)
 }
 
 @MainActor @Test func agesAreShort() {

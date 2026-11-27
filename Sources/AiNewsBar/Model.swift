@@ -61,6 +61,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
 
+    /// Papers shows only this topic while it is set.
+    @Published private(set) var topic: String?
     @Published var cursorID: String?
     /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
@@ -182,7 +184,11 @@ final class AppModel: ObservableObject {
 
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
-        tab == .papers ? papers[period] ?? [] : tab == .github ? repos[period] ?? [] : []
+        switch tab {
+        case .papers: (papers[period] ?? []).filter { topic == nil || Topics.keys($0).contains(topic ?? "") }
+        case .github: repos[period] ?? []
+        case .news, .saved: []
+        }
     }
 
     /// Rows in keyboard order for the current tab.
@@ -232,6 +238,12 @@ final class AppModel: ObservableObject {
         guard period != self.period else { return }
         cursorID = nil
         withAnimation(Motion.period) { self.period = period }
+    }
+
+    /// Filters Papers to a topic; the same topic again, or nil, clears the filter.
+    func filter(topic key: String?) {
+        cursorID = nil
+        withAnimation(Motion.period) { topic = key == topic ? nil : key }
     }
 
     /// Unfolds a row in place, or folds it back.
@@ -357,7 +369,7 @@ final class AppModel: ObservableObject {
 
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
     /// space unfolds a row, D, W and M pick the period, R refreshes, escape folds
-    /// everything back.
+    /// everything back, then clears the topic filter.
     func handle(_ press: KeyPress) -> Bool {
         let current = cursorList.first { $0.id == cursorID }
         switch press.key {
@@ -368,8 +380,14 @@ final class AppModel: ObservableObject {
         case .return: if let current { openURL(current) }
         case .space: if let current { toggleExpanded(current.id) }
         case .escape:
-            guard !expanded.isEmpty else { return false }
-            withAnimation(Motion.unfold) { expanded = [] }
+            if !expanded.isEmpty {
+                withAnimation(Motion.unfold) { expanded = [] }
+            } else if tab == .papers, topic != nil {
+                filter(topic: nil)
+            } else {
+                // Nothing to fold back: the popover takes escape and closes.
+                return false
+            }
         default:
             switch press.characters {
             case "p": if let current { togglePin(current) }
@@ -394,9 +412,11 @@ final class AppModel: ObservableObject {
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(
-        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = []
+        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = [],
+        topic: String? = nil
     ) {
         self.tab = tab
+        self.topic = topic
         self.period = period
         cursorID = cursor
         self.expanded = expanded

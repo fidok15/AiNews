@@ -7,74 +7,37 @@ struct RootView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let t = scheme == .dark ? Theme.dark : Theme.light
-        VStack(spacing: 0) {
-            Header().modifier(Entrance(step: 0))
-            TabBar().modifier(Entrance(step: 1))
-            Rectangle().fill(t.separator).frame(height: 1).padding(.top, 10)
-            ItemList()
-            Footer().modifier(Entrance(step: 9))
-        }
-        .overlay(alignment: .bottom) {
-            if let text = model.errorText {
-                Notice(text: text).padding(.bottom, Layout.footer).transition(.opacity.combined(with: .offset(y: 8)))
+        // The list is the content. The bars are registered with it as safe area bars, so
+        // rows scroll beneath them under the system's scroll edge effect, with no
+        // dividers or fills of our own. The ground is the popover's own Liquid Glass.
+        ItemList()
+            .safeAreaBar(edge: .top, spacing: 0) {
+                VStack(spacing: 10) {
+                    Header()
+                    TabBar()
+                }
+                .padding(.horizontal, Layout.margin)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+                .modifier(Entrance(step: 0))
             }
-        }
-        .frame(width: Layout.popover.width, height: Layout.popover.height)
-        .background(Ground())
-        .clipped()
-        .environment(\.theme, t)
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(phases: [.down, .repeat]) { model.handle($0) ? .handled : .ignored }
-        .background(WindowWatcher { visible in
-            if visible { focused = true; model.opened() } else { model.closed() }
-        })
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            focused = true
-        }
-        .contextMenu { StatusMenu() }
-        .animation(Motion.fade, value: model.errorText)
-    }
-}
-
-/// Tells when the popover is shown and hidden. The menu bar window keeps its view alive
-/// between openings, so `onAppear` fires once only, and the window does not always become
-/// key; whether it is on screen is the signal that holds.
-struct WindowWatcher: NSViewRepresentable {
-    let onChange: @MainActor (Bool) -> Void
-
-    func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
-    func updateNSView(_ view: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        private let onChange: @MainActor (Bool) -> Void
-        private var observer: NSObjectProtocol?
-
-        init(onChange: @escaping @MainActor (Bool) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("not used") }
-
-        override func viewDidMoveToWindow() {
-            observer.map(NotificationCenter.default.removeObserver)
-            guard let window else { return }
-            observer = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.report() }
+            .safeAreaBar(edge: .bottom, spacing: 0) { Footer().modifier(Entrance(step: 9)) }
+            // Both bars carry plain text, which the hard style is for.
+            .scrollEdgeEffectStyle(.hard, for: .vertical)
+            .overlay(alignment: .bottom) {
+                if let text = model.errorText {
+                    Notice(text: text).padding(.bottom, 28).transition(.opacity.combined(with: .offset(y: 8)))
+                }
             }
-            report()
-        }
-
-        private func report() {
-            guard let window else { return }
-            onChange(window.occlusionState.contains(.visible))
-        }
+            .frame(width: Layout.popover.width, height: Layout.popover.height)
+            .environment(\.theme, scheme == .dark ? Theme.dark : Theme.light)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(phases: [.down, .repeat]) { model.handle($0) ? .handled : .ignored }
+            .onChange(of: model.isOpen, initial: true) { focused = model.isOpen }
+            .contextMenu { StatusMenu() }
+            .animation(Motion.fade, value: model.errorText)
     }
 }
 
@@ -97,41 +60,36 @@ struct Entrance: ViewModifier {
 
 struct Header: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: AppMark.symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(t.tint.c)
-                .accessibilityHidden(true)
-            Text("AiNews").font(Face.appName).foregroundStyle(t.ink.c).fixedSize()
-            StatusDot().padding(.leading, 3)
+        HStack(spacing: 8) {
+            // The title and the status are not controls, so they carry no glass.
+            Label("AiNews", systemImage: AppMark.symbol).font(Face.appName).fixedSize()
+            StatusDot()
             Spacer(minLength: 8)
-            Segmented(
-                values: Period.allCases, selected: model.period, fill: t.capsule.c, radius: 7, height: 24,
-                select: { model.select($0) }
-            ) { period, selected in
-                Text(period.title).font(Face.segment).foregroundStyle(selected ? t.onCapsule.c : t.ink.c)
+            Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
+                ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .disabled(!model.tab.hasPeriod)
-            .opacity(model.tab.hasPeriod ? 1 : 0.35)
-            .accessibilityLabel("Period")
-            Menu { StatusMenu() } label: {
-                Image(systemName: "gearshape").font(Face.icon).foregroundStyle(t.ink.c)
-                    .frame(width: 26, height: 26).contentShape(Rectangle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
+            .pickerStyle(.segmented)
+            .labelsHidden()
             .fixedSize()
-            .help("Sources and quit")
-            .accessibilityLabel("Sources and quit")
-            RefreshButton()
+            .disabled(!model.tab.hasPeriod)
+            // Glass samples what is around it, so buttons that sit together share a container.
+            GlassEffectContainer {
+                HStack(spacing: 6) {
+                    Menu { StatusMenu() } label: { Image(systemName: "gearshape") }
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Sources and quit")
+                        .accessibilityLabel("Sources and quit")
+                    RefreshButton()
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+            }
         }
-        .padding(.leading, Layout.margin)
-        .padding(.trailing, 10)
-        .frame(height: Layout.header)
+        // A popover is a dense layout: the small control size keeps the row inside 420.
+        .controlSize(.small)
     }
 }
 
@@ -144,11 +102,10 @@ enum AppMark {
 /// while a refresh runs.
 struct StatusDot: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        let colour = model.statusColour(t)
+        let colour = model.statusColour
         Circle().fill(colour).frame(width: 8, height: 8)
             .background { if model.refreshing, !calm { Ripple(colour: colour) } }
             .opacity(model.refreshing && calm ? 0.5 : 1)
@@ -170,8 +127,9 @@ struct StatusDot: View {
 }
 
 extension AppModel {
-    func statusColour(_ t: Theme) -> Color {
-        lastUpdated == nil ? t.secondary : failedSources.isEmpty ? t.ok.c : t.warn.c
+    /// System colours: they have their own variants for Increase Contrast.
+    var statusColour: Color {
+        lastUpdated == nil ? .secondary : failedSources.isEmpty ? .green : .orange
     }
 
     var statusText: String {
@@ -206,111 +164,34 @@ struct StatusMenu: View {
 
 struct RefreshButton: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         Button { Task { await model.refresh() } } label: {
-            Group {
-                if model.refreshing, !calm { Turning() } else { symbol.opacity(model.refreshing ? 0.4 : 1) }
-            }
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
+            // The symbol turns while a refresh runs; under Reduce Motion it dims instead.
+            Image(systemName: "arrow.clockwise")
+                .symbolEffect(.rotate, options: .repeat(.continuous), isActive: model.refreshing && !calm)
+                .opacity(model.refreshing && calm ? 0.4 : 1)
         }
-        .buttonStyle(Press())
         .help("Refresh")
         .accessibilityLabel(model.refreshing ? "Refreshing" : "Refresh")
     }
-
-    private var symbol: some View {
-        Image(systemName: "arrow.clockwise").font(Face.icon).foregroundStyle(t.ink.c)
-    }
-
-    private struct Turning: View {
-        @Environment(\.theme) private var t
-        @Stored private var turned = false
-
-        var body: some View {
-            Image(systemName: "arrow.clockwise").font(Face.icon).foregroundStyle(t.tint.c)
-                .rotationEffect(.degrees(turned ? 360 : 0))
-                .onAppear { withAnimation(Motion.spin) { turned = true } }
-        }
-    }
 }
 
-/// A row of choices in one glass bar. The fill behind the selected one slides to the next
-/// with a spring; thin separators stand between the ones that are not selected.
-struct Segmented<Value: Hashable, Label: View>: View {
-    let values: [Value]
-    let selected: Value
-    let fill: Color
-    let radius: CGFloat
-    let height: CGFloat
-    var equal = false
-    let select: (Value) -> Void
-    @ViewBuilder let label: (Value, Bool) -> Label
-    @Environment(\.theme) private var t
-    @Namespace private var space
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(values.enumerated()), id: \.element) { index, value in
-                let on = value == selected
-                Button { select(value) } label: {
-                    label(value, on)
-                        .fixedSize()
-                        .padding(.horizontal, 9)
-                        .frame(maxWidth: equal ? .infinity : nil)
-                        .frame(height: height)
-                        .background {
-                            if on {
-                                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill)
-                                    .shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5)
-                                    .matchedGeometryEffect(id: "selected", in: space)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Press())
-                .accessibilityAddTraits(on ? .isSelected : [])
-                if index < values.count - 1 {
-                    Rectangle().fill(t.ink.c.opacity(0.16))
-                        .frame(width: 1, height: height * 0.5)
-                        .opacity(on || values[index + 1] == selected ? 0 : 1)
-                }
-            }
-        }
-        .padding(3)
-        .modifier(GlassBar(shape: RoundedRectangle(cornerRadius: radius + 3, style: .continuous)))
-    }
-}
-
+/// The four sections, as the system's tab picker: its selection, its press response and
+/// its movement between tabs are the system's own.
 struct TabBar: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
-    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        Segmented(
-            values: Tab.allCases, selected: model.tab, fill: t.accent.c, radius: 8, height: 30, equal: true,
-            select: { model.select($0) }
-        ) { tab, selected in
-            HStack(spacing: 6) {
-                Group {
-                    if tab == .saved {
-                        // The Saved tab acknowledges a pin: its symbol bounces.
-                        Image(systemName: selected || !model.saved.isEmpty ? "pin.fill" : "pin")
-                            .symbolEffect(.bounce, value: calm ? 0 : model.pinPulse)
-                    } else {
-                        Image(systemName: tab.symbol)
-                    }
-                }
-                .font(.system(size: 12, weight: .medium))
-                Text(tab.title).font(Face.tab)
+        Picker("Section", selection: Binding(get: { model.tab }, set: { model.select($0) })) {
+            ForEach(Tab.allCases) { tab in
+                Label(tab.title, systemImage: tab == .saved && !model.saved.isEmpty ? "pin.fill" : tab.symbol).tag(tab)
             }
-            .foregroundStyle(selected ? t.onAccent.c : t.ink.c)
         }
-        .padding(.horizontal, 12)
+        .pickerStyle(.tabs)
+        .labelsHidden()
+        .controlSize(.large)
     }
 }
 
@@ -339,14 +220,15 @@ extension AppModel {
         switch tab {
         case .saved: "Nothing pinned yet.\nPin a story, a paper or a repository to keep it here."
         case .news, .papers, .github:
-            lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items." : "Nothing in this period.\nTry a longer one."
+            lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
+                : tab == .papers && topic != nil ? "No papers on this topic in this period.\nShow all papers, or try a longer period."
+                : "Nothing in this period.\nTry a longer one."
         }
     }
 }
 
 struct ItemList: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
@@ -355,6 +237,22 @@ struct ItemList: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Color.clear.frame(height: 4).id("top")
+                    if model.tab == .papers, let topic = model.topic {
+                        // The filter says what it is and how to leave it.
+                        HStack(spacing: 6) {
+                            Text("Only papers on")
+                            Chip(tint: Tint.topic(topic)) { Text(Topics.name(topic)) }
+                            Spacer()
+                            Button("Show all papers", systemImage: "xmark") { model.filter(topic: nil) }
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                        }
+                        .font(Face.meta)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Layout.margin)
+                        .padding(.vertical, 6)
+                        .transition(.opacity)
+                    }
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         Row(entry: entry, last: index == entries.count - 1)
                             .modifier(Entrance(step: 2 + index))
@@ -373,10 +271,10 @@ struct ItemList: View {
         .overlay {
             if entries.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: model.tab.symbol).font(.system(size: 24, weight: .light))
-                    Text(model.emptyText).font(Face.body).lineSpacing(3).multilineTextAlignment(.center)
+                    Image(systemName: model.tab.symbol).font(.title.weight(.light))
+                    Text(model.emptyText).font(Face.body).multilineTextAlignment(.center)
                 }
-                .foregroundStyle(t.secondary)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 40)
                 .modifier(Entrance(step: 2))
                 .transition(.opacity)
@@ -425,7 +323,6 @@ struct Count: View {
 struct PinButton: View {
     let item: Item
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
@@ -434,7 +331,7 @@ struct PinButton: View {
             // Pinned, the pin fills and tilts in with a spring: it has been pushed in.
             Image(systemName: saved ? "pin.fill" : "pin")
                 .font(Face.icon)
-                .foregroundStyle(saved ? t.tint.c : t.secondary)
+                .foregroundStyle(saved ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .rotationEffect(.degrees(saved && !calm ? 28 : 0))
                 .scaleEffect(saved ? 1.1 : 1)
                 .animation(calm ? Motion.fade : saved ? Motion.pin : Motion.unpin, value: saved)
@@ -451,7 +348,6 @@ struct Row: View {
     let entry: Entry
     let last: Bool
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
     @Stored private var hover = false
     @Stored private var pressed = false
 
@@ -466,13 +362,14 @@ struct Row: View {
         HStack(alignment: .top, spacing: 8) {
             leading
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(Face.title).foregroundStyle(t.ink.c).lineLimit(2)
+                Text(item.title).font(Face.title).foregroundStyle(.primary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if item.kind == .repo, let about = item.summary, !about.isEmpty {
-                    Text(about).font(Face.body).foregroundStyle(t.secondary).lineLimit(open ? nil : 2)
+                    Text(about).font(Face.body).foregroundStyle(.secondary).lineLimit(open ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                meta.font(Face.meta).foregroundStyle(t.secondary).lineLimit(1)
+                meta.font(Face.meta).foregroundStyle(.secondary).lineLimit(1)
+                if item.kind == .paper, !Topics.keys(item).isEmpty { topics }
                 if !item.isCommunity, let carrier = ([item] + entry.others).first(where: { $0.discussionURL != nil }) {
                     DiscussionLine(item: carrier)
                 }
@@ -484,8 +381,8 @@ struct Row: View {
                 if unfolds, item.kind != .repo {
                     Button { model.toggleExpanded(item.id) } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(t.secondary)
+                            .font(Face.glyph)
+                            .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(open ? 180 : 0))
                             .frame(width: 26, height: 22)
                             .contentShape(Rectangle())
@@ -502,17 +399,17 @@ struct Row: View {
         .padding(.leading, Layout.margin - Layout.rowInset)
         .padding(.trailing, 4)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(t.ink.c.opacity(hover || model.cursorID == item.id ? 0.08 : 0))
+            concentric(9)
+                .fill(Color.primary.opacity(hover || model.cursorID == item.id ? 0.08 : 0))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(t.tint.c.opacity(model.cursorID == item.id ? 0.9 : 0), lineWidth: 1.5)
+            concentric(9)
+                .stroke(Color(nsColor: .keyboardFocusIndicatorColor).opacity(model.cursorID == item.id ? 1 : 0), lineWidth: 1.5)
         )
         .scaleEffect(pressed ? 0.985 : 1)
         .padding(.horizontal, Layout.rowInset)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(t.separator).frame(height: 1).padding(.horizontal, Layout.margin).opacity(last ? 0 : 1)
+            Divider().padding(.horizontal, Layout.margin).opacity(last ? 0 : 1)
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -542,12 +439,12 @@ struct Row: View {
     @ViewBuilder private var leading: some View {
         if model.tab == .saved {
             Image(systemName: item.kind.symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(t.secondary)
+                .font(Face.meta)
+                .foregroundStyle(.secondary)
                 .frame(width: 20, height: 18)
                 .accessibilityLabel(item.kind.name)
         } else if let rank = entry.rank {
-            Text("\(rank)").font(Face.rank).foregroundStyle(t.secondary)
+            Text("\(rank)").font(Face.rank).foregroundStyle(.secondary)
                 .frame(width: 20, height: 18)
                 .accessibilityLabel("Number \(rank)")
         }
@@ -581,7 +478,7 @@ struct Row: View {
             case .paper:
                 Chip(tint: Tint.source("huggingface")) {
                     HStack(spacing: 3) {
-                        Image(systemName: "arrowtriangle.up.fill").font(.system(size: 7))
+                        Image(systemName: "arrowtriangle.up.fill").imageScale(.small)
                         Count(value: item.score ?? 0).font(Face.number)
                     }
                 }
@@ -599,11 +496,11 @@ struct Row: View {
                 }
                 if model.tab != .saved, let gained = model.starsGained(item) {
                     HStack(spacing: 3) {
-                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
+                        Image(systemName: "arrow.up.right").imageScale(.small)
                         Count(value: gained).font(Face.number)
                         Text(model.period.phrase)
                     }
-                    .foregroundStyle(t.ink.c)
+                    .foregroundStyle(.primary)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(gained) stars gained \(model.period.phrase)")
                     dot
@@ -613,11 +510,26 @@ struct Row: View {
         }
     }
 
+    /// A paper's topic labels, on their own line so three of them fit. In Papers a label
+    /// filters the list to its topic.
+    private var topics: some View {
+        HStack(spacing: 5) {
+            ForEach(Topics.keys(item), id: \.self) { key in
+                let name = Topics.name(key)
+                Button { model.filter(topic: key) } label: { Chip(tint: Tint.topic(key)) { Text(name) } }
+                    .buttonStyle(Press())
+                    .disabled(model.tab != .papers)
+                    .help(model.topic == key ? "Show all papers" : "Show only papers on \(name)")
+                    .accessibilityLabel(model.topic == key ? "Show all papers" : "Show only papers on \(name)")
+            }
+        }
+    }
+
     private var dot: some View { Text("•").accessibilityHidden(true) }
 
     private func stat(_ symbol: String, _ value: Int, label: String) -> some View {
         HStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 9))
+            Image(systemName: symbol).imageScale(.small)
             Count(value: value)
         }
         .fixedSize()
@@ -629,7 +541,7 @@ struct Row: View {
     private var unfolded: some View {
         VStack(alignment: .leading, spacing: 6) {
             if item.kind != .repo, let summary = item.summary, !summary.isEmpty {
-                Text(summary).font(Face.body).lineSpacing(2.5).foregroundStyle(t.ink.c.opacity(0.88))
+                Text(summary).font(Face.body).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             }
@@ -637,14 +549,14 @@ struct Row: View {
                 Button { model.openURL(other) } label: {
                     HStack(spacing: 6) {
                         Chip(tint: Tint.source(other.source)) { Text(Fmt.sourceName(other.source)) }
-                        Text(other.title).font(Face.meta).foregroundStyle(t.ink.c.opacity(0.88)).lineLimit(1)
+                        Text(other.title).font(Face.meta).foregroundStyle(.primary).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 2)
                     .padding(.horizontal, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(t.tint.c.opacity(model.cursorID == other.id ? 0.9 : 0), lineWidth: 1.5)
+                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor).opacity(model.cursorID == other.id ? 1 : 0), lineWidth: 1.5)
                     )
                     .padding(.horizontal, -3)
                     .contentShape(Rectangle())
@@ -668,25 +580,24 @@ extension Item {
 struct DiscussionLine: View {
     let item: Item
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
 
     var body: some View {
         let hackerNews = item.extra["hn_url"] != nil
         let points = Int(item.extra["hn_points"] ?? "") ?? item.score
         Button { model.openDiscussion(item) } label: {
             HStack(spacing: 5) {
-                Connector().stroke(t.ink.c.opacity(0.3), lineWidth: 1).frame(width: 9, height: 9).offset(y: -3)
-                Image(systemName: "arrowtriangle.up.fill").font(.system(size: 8))
+                Connector().stroke(.tertiary, lineWidth: 1).frame(width: 9, height: 9).offset(y: -3)
+                Image(systemName: "arrowtriangle.up.fill").imageScale(.small)
                     .foregroundStyle((hackerNews ? Tint.hackerNews : Tint.source("reddit")).c)
                 Text(hackerNews ? "Hacker News:" : "Reddit:")
                 if let points {
                     HStack(spacing: 3) { Count(value: points); Text(hackerNews ? "pts" : "upvotes") }
                 }
                 if let comments = item.comments { Text("•"); Text("\(comments) comments") }
-                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
+                Image(systemName: "arrow.up.right").imageScale(.small)
             }
             .font(Face.meta)
-            .foregroundStyle(t.secondary)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .contentShape(Rectangle())
         }
@@ -713,7 +624,6 @@ struct DiscussionLine: View {
 
 struct Footer: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
 
     var body: some View {
         HStack(spacing: 6) {
@@ -724,7 +634,6 @@ struct Footer: View {
             } else {
                 // Something failed: the count opens the list that says what.
                 Menu { StatusMenu() } label: { status }
-                    .menuStyle(.button)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
@@ -732,16 +641,15 @@ struct Footer: View {
             }
         }
         .font(Face.footer)
-        .foregroundStyle(t.secondary)
+        .foregroundStyle(.secondary)
         .padding(.horizontal, Layout.margin)
-        .frame(height: Layout.footer)
-        .overlay(alignment: .top) { Rectangle().fill(t.separator).frame(height: 1) }
+        .padding(.vertical, 8)
     }
 
     private var status: some View {
         HStack(spacing: 5) {
             Text(model.statusText).fixedSize()
-            Circle().fill(model.statusColour(t)).frame(width: 7, height: 7)
+            Circle().fill(model.statusColour).frame(width: 7, height: 7)
         }
     }
 
@@ -757,21 +665,16 @@ struct Footer: View {
 struct Notice: View {
     let text: String
     @EnvironmentObject private var model: AppModel
-    @Environment(\.theme) private var t
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(text).font(Face.body).lineSpacing(2).foregroundStyle(t.ink.c)
+            Text(text).font(Face.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Dismiss") { model.errorText = nil }
-                .buttonStyle(Press())
-                .font(Face.segment)
-                .foregroundStyle(t.tint.c)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.solid.c.opacity(0.94)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(t.ink.c.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        // A standard material, not glass: it lies on the popover's glass.
+        .background(.thickMaterial, in: concentric(12))
         .padding(10)
     }
 }
