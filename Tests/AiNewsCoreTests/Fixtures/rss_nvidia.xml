@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	xmlns:media="http://search.yahoo.com/mrss/">
+
+<channel>
+	<title>NVIDIA Blog</title>
+	<atom:link href="https://blogs.nvidia.com/feed/" rel="self" type="application/rss+xml" />
+	<link>https://blogs.nvidia.com/</link>
+	<description></description>
+	<lastBuildDate>Tue, 24 Nov 2026 22:05:36 +0000</lastBuildDate>
+	<language>en-US</language>
+	<sy:updatePeriod>
+	hourly	</sy:updatePeriod>
+	<sy:updateFrequency>
+	1	</sy:updateFrequency>
+	<generator>https://wordpress.org/?v=7.1.5</generator>
+	<item>
+		<title>Lambda Boosts AI Factory Resiliency and Efficiency With NVIDIA Photonics</title>
+		<link>https://blogs.nvidia.com/blog/lambda-photonics/</link>
+		
+		<dc:creator><![CDATA[Brian Sparks]]></dc:creator>
+		<pubDate>Mon, 16 Nov 2026 16:00:51 +0000</pubDate>
+				<category><![CDATA[Networking]]></category>
+		<category><![CDATA[Supercomputing]]></category>
+		<category><![CDATA[AI Factory]]></category>
+		<category><![CDATA[Artificial Intelligence]]></category>
+		<category><![CDATA[Hardware]]></category>
+		<guid isPermaLink="false">https://blogs.nvidia.com/?p=99949</guid>
+
+					<description><![CDATA[To train an AI model, thousands of GPUs have to work together, requiring a network that’s fast, efficient and resilient. Lambda is tackling the network piece of the puzzle with NVIDIA Photonics co-packaged optics (CPO) switches. The cloud provider is using the switches to connect NVIDIA GB300 NVL72 racks with more than 10,000 GPUs, delivering [&#8230;]]]></description>
+										<content:encoded><![CDATA[<div id="bsf_rt_marker"></div><p><span style="font-weight: 400;">To train an AI model, thousands of GPUs have to work together, requiring a network that’s fast, efficient and resilient.</span><span style="font-weight: 400;"><br />
+</span></p>
+<p><span style="font-weight: 400;">Lambda</span><span style="font-weight: 400;"> is tackling the network piece of the puzzle with NVIDIA Photonics co-packaged optics (CPO) switches. The cloud provider is using the switches to connect </span><a target="_blank" href="https://www.nvidia.com/en-us/data-center/gb300-nvl72/"><span style="font-weight: 400;">NVIDIA GB300 NVL72</span></a><span style="font-weight: 400;"> racks with more than 10,000 GPUs, delivering lower power, higher resiliency and longer mean time between interruptions (MTBI) to an AI factory at scale.</span></p>
+<p><span style="font-weight: 400;">“Networking has to keep pace with the demands of increasingly large AI clusters,” </span><span style="font-weight: 400;">said Dave Ward, president of cloud services at Lambda.</span><span style="font-weight: 400;"> “Bringing co-packaged optics into a deployment of this scale is an important step toward building the infrastructure needed to support the next generation of AI.” </span></p>
+<p>&nbsp;</p>
+<div style="margin: 0 !important; padding: 0 !important; text-align: center; line-height: 1;"><a style="display: inline-flex; align-items: center; justify-content: center; margin: 0 !important; padding: 10px !important; background-color: #76b900; color: #ffffff !important; font-family: 'NVIDIA Sans', Arial, sans-serif; font-size: 16px; font-weight: bold; line-height: 1 !important; text-align: center; text-decoration: none !important; white-space: nowrap; vertical-align: top;" href=" https://blogs.nvidia.com/sc26-news/">Read All NVIDIA Announcements From SC26</a></div>
+<p>&nbsp;</p>
+<p><span style="font-weight: 400;">In the company’s tests using the switches, network latency — the time needed for moving data — dropped by about 4% at rack scale and by up to about 10% at pod scale. Across rack, scalable unit and pod configurations, the network maintains the same throughput as conventional pluggable optics.</span></p>
+<p><iframe loading="lazy" title="Lambda Deploys NVIDIA Photonics in Production AI Factory" width="1200" height="675" src="https://www.youtube.com/embed/_SuSm8tu5AY?feature=oembed" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></p>
+<h2><strong>Delivering Power Efficiency and Resiliency at Scale</strong></h2>
+<p><span style="font-weight: 400;">Improving power efficiency and resiliency matters because the network sits at the center of AI factory productivity. </span></p>
+<p><span style="font-weight: 400;">In a large training job, one interrupted link can stall thousands of GPUs. With agentic inference, one network disruption can introduce cascading latency effects on many agents. Every interruption costs time, and every watt spent on networking is a watt not available for compute. </span></p>
+<p><span style="font-weight: 400;">NVIDIA Photonics addresses both power efficiency and resiliency. By replacing pluggable transceivers with co-packaged optical engines on the switch package, it delivers up to 5x better power efficiency and up to 15x higher reliability than conventional pluggable optics. It also uses 4x fewer lasers, which means fewer components that can fail.</span></p>
+<h2><strong>Cooler Optics, Replaceable Light Sources Increase Resiliency</strong></h2>
+<p><span style="font-weight: 400;">Lambda’s deployment uses NVIDIA Photonics switches, each with 144 ports running at 800Gb/s. Liquid cooling carries heat away from the switch chip and optical engines. </span></p>
+<p><span style="font-weight: 400;">The company reports a median optics temperature of 36°C, compared with 51°C for conventional pluggable optics, and its tests find more stable signal integrity.</span></p>
+<p><span style="font-weight: 400;">NVIDIA Photonics also brings the electrical-to-optical conversion closer to the switch chip. Each switch has 18 removable external light sources, which supply light to the optical engines. Optical engines sit alongside the chip on the same package and convert electrical signals into light that carries data over fiber between parts of the cluster. </span></p>
+<p><span style="font-weight: 400;">Technicians can replace the light-source modules in the field, unlike traditional pluggable optics, which require replacing the entire module if a laser fails.</span></p>
+<p><span style="font-weight: 400;">Co-packaging shortens the electrical path from inches to millimeters, which reduces signal loss. It also removes the need for retimer chips, cutting both power draw and the number of parts in the signal path.</span></p>
+<p><i><span style="font-weight: 400;">Explore </span></i><a target="_blank" href="https://www.nvidia.com/en-us/networking/products/silicon-photonics/"><i><span style="font-weight: 400;">NVIDIA Photonics</span></i></a><i><span style="font-weight: 400;"> and read Lambda’s </span></i><a target="_blank" href="https://lambda.com/blog/worlds-first-large-scale-deployment-of-nvidia-photonics-switches-with-cpo"><i><span style="font-weight: 400;">deployment announcement</span></i></a><i><span style="font-weight: 400;">.</span></i></p>
+<p>&nbsp;</p>
+<div style="margin: 0 !important; padding: 0 !important; text-align: center; line-height: 1;"><a style="display: inline-flex; align-items: center; justify-content: center; margin: 0 !important; padding: 10px !important; background-color: #76b900; color: #ffffff !important; font-family: 'NVIDIA Sans', Arial, sans-serif; font-size: 16px; font-weight: bold; line-height: 1 !important; text-align: center; text-decoration: none !important; white-space: nowrap; vertical-align: top;" href=" https://blogs.nvidia.com/sc26-news/">Read All NVIDIA Announcements From SC26</a></div>
+]]></content:encoded>
+					
+		
+		
+				<media:content url="https://blogs.nvidia.com/wp-content/uploads/2026/11/ethernet-lambda-blog-1920x1080-1.jpeg" type="image/jpeg" width="1920" height="1080">
+			<media:thumbnail url="https://blogs.nvidia.com/wp-content/uploads/2026/11/ethernet-lambda-blog-1920x1080-1-842x450.jpeg" width="842" height="450" />
+			<media:title type="html"><![CDATA[Lambda Boosts AI Factory Resiliency and Efficiency With NVIDIA Photonics]]></media:title>
+			<media:description type="html"></media:description>
+		</media:content>
+	</item>
+<item>
+		<title>AI Day Seoul Brings Together Korea’s Industry Leaders, Startups and Developer Communities</title>
+		<link>https://blogs.nvidia.com/blog/ai-day-seoul-wrapup/</link>
+		
+		<dc:creator><![CDATA[NVIDIA Writers]]></dc:creator>
+		<pubDate>Mon, 16 Nov 2026 00:00:28 +0000</pubDate>
+				<category><![CDATA[AI]]></category>
+		<category><![CDATA[Agentic AI]]></category>
+		<category><![CDATA[AI Days]]></category>
+		<category><![CDATA[Deep Learning Institute]]></category>
+		<category><![CDATA[Events]]></category>
+		<category><![CDATA[Inception]]></category>
+		<guid isPermaLink="false">https://blogs.nvidia.com/?p=99955</guid>
+
+					<description><![CDATA[Over two days at COEX, more than 2,000 attendees converged for AI Day Seoul, bringing together Korea’s industry leaders, startups and developer communities advancing physical AI and AI agents. At the plenary sessions, Deepu Talla, vice president of robotics and edge AI at NVIDIA, said Korea is “punching above its weight,” with Doosan Robotics, Hyundai [&#8230;]]]></description>
+										<content:encoded><![CDATA[<div id="bsf_rt_marker"></div><p><span style="font-weight: 400;">Over two days at COEX, more than 2,000 attendees converged for AI Day Seoul, bringing together Korea’s industry leaders, startups and developer communities advancing physical AI and AI agents.</span></p>
+<p><span style="font-weight: 400;">At the plenary sessions, Deepu Talla, vice president of robotics and edge AI at NVIDIA, said Korea is “punching above its weight,” with Doosan Robotics, Hyundai Motor Group, LG Electronics and SK Group — as well as startups like Real World and Luda Robotics — using NVIDIA platforms to bring general-purpose robotics into the real world. </span></p>
+<p><span style="font-weight: 400;">Jonathan Cohen, vice president of applied research at NVIDIA, showed how enterprises can build agents they own and control. Breakout sessions featured speakers from Coupang Intelligent Cloud, Doosan Robotics, LG AI Research, LG Electronics, NAVER Cloud, SK Telecom and Upstage.</span></p>
+<p><span style="font-weight: 400;">“It was a genuinely enjoyable time to have candid conversations,” said Hyunho Yang, research engineer for omnimodal foundation models at SK Telecom. “Seeing the passion of fellow AI developers was a real source of inspiration for me.” </span></p>
+<figure id="attachment_99958" aria-describedby="caption-attachment-99958" style="width: 1200px" class="wp-caption alignnone"><img loading="lazy" decoding="async" class="size-large wp-image-99958" src="https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-1680x1121.jpeg" alt="" width="1200" height="801" srcset="https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-1680x1121.jpeg 1680w, https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-960x641.jpeg 960w, https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-1280x854.jpeg 1280w, https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-1536x1025.jpeg 1536w, https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session-630x420.jpeg 630w, https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-session.jpeg 1999w" sizes="auto, (max-width: 1200px) 100vw, 1200px" /><figcaption id="caption-attachment-99958" class="wp-caption-text">Community leaders share how they build with open models and tools at AI Day Seoul.</figcaption></figure>
+<p><span style="font-weight: 400;">The Agentic AI 10x Bootcamp Community Day brought together Pseudo Lab, Python Korea, PyTorchKR, HAERAE, Hugging Face KREW, Graph User Group, Womxn Who Code Korea, Dnol (Datayanolja) and other developer communities. Five finalists from the Hangul Day hackathon, co-hosted with Fastcampus, built agents trained on the Korean language and culture with the OpenShell runtime. The winning team, FlyGate, received an NVIDIA DGX Spark system.</span></p>
+<p><span style="font-weight: 400;">More than 500 developers also took part in full-day</span> <a target="_blank" href="https://www.nvidia.com/en-us/training/"><span style="font-weight: 400;">NVIDIA Deep Learning Institute</span></a><span style="font-weight: 400;"> workshops and NVIDIA Certification exams in Korean. Workshops covered deploying and optimizing AI inference at scale, building end-to-end robotics workflows with</span><span style="font-weight: 400;"> the </span><a target="_blank" href="https://developer.nvidia.com/isaac"><span style="font-weight: 400;">NVIDIA Isaac</span></a><span style="font-weight: 400;"> platform and developing secure AI agents. Certification included the new AI Model and Application Development exam. </span></p>
+<p><span style="font-weight: 400;">The Physical AI Startup Connect event included pitches from 10 NVIDIA Inception startups: AIM Intelligence, Avikus, GoLe Robotics, MOVIN, Neubility, ROAI, ROBROS, TESOLLO, TwelveLabs and XYZ. The AI for Science Forum brought together the Korea Institute of Science and Technology Information, Korean universities and NVIDIA Research.</span></p>
+<p><i><span style="font-weight: 400;">AI Day Seoul sessions will soon be available on </span></i><a target="_blank" href="https://www.nvidia.com/en-us/on-demand/"><i><span style="font-weight: 400;">NVIDIA On-Demand</span></i></a><i><span style="font-weight: 400;">.</span></i></p>
+]]></content:encoded>
+					
+		
+		
+				<media:content url="https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-wrapup-1920x1080-1.jpg" type="image/jpeg" width="1920" height="1080">
+			<media:thumbnail url="https://blogs.nvidia.com/wp-content/uploads/2026/11/ai-day-seoul-wrapup-1920x1080-1-842x450.jpg" width="842" height="450" />
+			<media:title type="html"><![CDATA[AI Day Seoul Brings Together Korea’s Industry Leaders, Startups and Developer Communities]]></media:title>
+			<media:description type="html"></media:description>
+		</media:content>
+	</item>
+	</channel>
+</rss>
