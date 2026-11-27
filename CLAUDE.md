@@ -305,7 +305,7 @@ has no availability checks or fallbacks.
 ```
 swift run AiNewsBar                    # the real database
 swift run AiNewsBar --demo             # a temporary database seeded with invented items
-swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit
+swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit (1 when no popover is on screen)
 swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
@@ -361,8 +361,9 @@ and Increase Contrast change that glass in the system, not in this code.
 
 1. Header: the app mark (SF Symbol `brain`, also the menu bar icon, so a
    template image) and "AiNews" as one label, a status dot (green when every
-   source answered the last refresh, orange when some failed, grey before the
-   first refresh, pulsing while one runs), the Daily / Weekly / Monthly switch
+   source answered the last refresh, orange when some failed, also when the
+   first refresh failed everywhere, grey before the first refresh, pulsing
+   while one runs), the Daily / Weekly / Monthly switch
    (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
    lists every source with the outcome of the last refresh, then Refresh and
@@ -431,10 +432,16 @@ Rules:
 - Copy is plain and sentence case, and buttons say what they do ("Open
   paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
 - Respect Reduce Motion in custom motion (movement becomes a short
-  cross-fade, nothing turns or pulses).
+  cross-fade, nothing turns or pulses, the unfold chevron swaps its symbol
+  instead of turning, and the list jumps to the keyboard's row instead of
+  gliding).
 - Keyboard: arrows move through the list and between tabs, return opens the
   link, P pins, space unfolds a row, D, W and M pick the period, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
+  The root view's `onKeyPress` hears these while SwiftUI's focus is in the
+  popover; a key monitor in `App.swift` passes them to the same handler when
+  an AppKit control (a picker) holds the keyboard or nothing does, so a
+  focused picker does not keep the arrows. Space stays the control's.
   Rows and controls carry VoiceOver labels.
 - Look at the work, and know what each check can show. `--snapshot` renders
   offscreen and needs no screen recording permission, but Liquid Glass does

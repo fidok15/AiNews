@@ -80,6 +80,8 @@ final class AppModel: ObservableObject {
     private var demoFetched = Date().addingTimeInterval(-12 * 60)
 
     private var clusters: [String: [Item]] = [:]
+    /// Counts reloads, so one that a newer reload overtook publishes nothing.
+    private var reloads = 0
 
     init(demo: Bool) {
         self.demo = demo
@@ -115,6 +117,10 @@ final class AppModel: ObservableObject {
 
     func reload(animated: Bool = true) async {
         guard let store else { return }
+        // The topic is read once: every period is asked for the same one, whatever is
+        // picked while the store answers.
+        reloads += 1
+        let (reload, topic) = (reloads, topic)
         do {
             let now = Date()
             let all = try await store.items(since: Constants.windowStart(now: now))
@@ -133,6 +139,8 @@ final class AppModel: ObservableObject {
                     lastFetch: fetched, error: failures[adapter.source]
                 ))
             }
+            // A newer reload has started, with the topic as it is now: this one is obsolete.
+            guard reload == reloads else { return }
             withAnimation(animated ? Motion.reload : nil) {
                 self.now = now
                 clusters = Dictionary(grouping: all.filter { $0.clusterID != nil }, by: { $0.clusterID ?? "" })
@@ -248,7 +256,7 @@ final class AppModel: ObservableObject {
 
     /// Unfolds a row in place, or folds it back.
     func toggleExpanded(_ id: String) {
-        withAnimation(Motion.unfold) {
+        withAnimation(Motion.calm ? Motion.fade : Motion.unfold) {
             if expanded.remove(id) == nil { expanded.insert(id) }
         }
     }
@@ -369,9 +377,12 @@ final class AppModel: ObservableObject {
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
     /// space unfolds a row, D, W and M pick the period, R refreshes, escape folds
     /// everything back, then clears the topic filter.
-    func handle(_ press: KeyPress) -> Bool {
+    func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
+
+    /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
+    func handle(key: KeyEquivalent, characters: String) -> Bool {
         let current = cursorList.first { $0.id == cursorID }
-        switch press.key {
+        switch key {
         case .downArrow: moveCursor(1)
         case .upArrow: moveCursor(-1)
         case .rightArrow: if let next = Tab(rawValue: tab.rawValue + 1) { select(next) }
@@ -380,7 +391,7 @@ final class AppModel: ObservableObject {
         case .space: if let current { toggleExpanded(current.id) }
         case .escape:
             if !expanded.isEmpty {
-                withAnimation(Motion.unfold) { expanded = [] }
+                withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
             } else if tab == .papers, topic != nil {
                 Task { await filter(topic: nil) }
             } else {
@@ -388,7 +399,7 @@ final class AppModel: ObservableObject {
                 return false
             }
         default:
-            switch press.characters {
+            switch characters {
             case "p": if let current { togglePin(current) }
             case "r": Task { await refresh() }
             case "d" where tab.hasPeriod: select(Period.daily)
@@ -411,7 +422,8 @@ final class AppModel: ObservableObject {
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(
-        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = []
+        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = [],
+        neverFetched: Bool = false
     ) {
         self.tab = tab
         self.period = period
@@ -420,7 +432,7 @@ final class AppModel: ObservableObject {
         developed = true
         isOpen = true
         sources = sources.map {
-            SourceLine(id: $0.id, name: $0.name, lastFetch: $0.lastFetch, error: failing.contains($0.id) ? "no answer" : nil)
+            SourceLine(id: $0.id, name: $0.name, lastFetch: neverFetched ? nil : $0.lastFetch, error: failing.contains($0.id) ? "no answer" : nil)
         }
     }
 }

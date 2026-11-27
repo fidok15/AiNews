@@ -121,6 +121,8 @@ enum Motion {
     /// The cross-fade that replaces movement under Reduce Motion, and short fades elsewhere.
     static let fade = Animation.easeOut(duration: 0.2)
     static let pulse = Animation.easeOut(duration: 1.1).repeatForever(autoreverses: false)
+    /// Reduce Motion, for the model, which has no view environment to read it from.
+    @MainActor static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Opening the popover: header, tabs, then the rows from the top, then the footer.
     static func entrance(step: Int) -> Animation {

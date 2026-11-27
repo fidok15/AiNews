@@ -38,6 +38,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         popover.contentSize = Layout.popover
         popover.contentViewController = NSHostingController(rootView: RootView().environmentObject(model))
+        // The root view's key handler only hears keys while SwiftUI's focus is inside it. The
+        // pickers are AppKit controls: one that holds the keyboard is the first responder
+        // and keeps the keys, so the arrows would stop moving through rows and tabs. Then,
+        // and when nothing holds the keyboard at all, the keys go to the model from here.
+        // Space stays the control's.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
+            guard let window = event.window, window == popover.contentViewController?.view.window,
+                  window.firstResponder is NSControl || window.firstResponder === window,
+                  event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+                  let character = event.charactersIgnoringModifiers?.first, character != " ",
+                  model.handle(key: KeyEquivalent(character), characters: String(character)) else { return event }
+            return nil
+        }
         Task {
             await model.start()
             if CommandLine.arguments.contains("--inspect") { inspect() }
@@ -71,10 +84,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     || name.contains("Popover") || name.contains("ScrollPocket") { counts[name, default: 0] += 1 }
                 view.subviews.forEach(walk)
             }
-            if let window = popover.contentViewController?.view.window, let root = window.contentView?.superview {
-                walk(root)
-                print("popover window \(type(of: window)) \(Int(window.frame.width))x\(Int(window.frame.height))")
+            // No popover on screen (it was dismissed, or never opened) is a failed
+            // inspection, not an empty one.
+            guard popover.isShown, let window = popover.contentViewController?.view.window,
+                  let root = window.contentView?.superview else {
+                FileHandle.standardError.write(Data("--inspect: no popover on screen to inspect\n".utf8))
+                exit(1)
             }
+            walk(root)
+            print("popover window \(type(of: window)) \(Int(window.frame.width))x\(Int(window.frame.height))")
             for (name, count) in counts.sorted(by: { $0.key < $1.key }) { print("\(count) x \(name)") }
             exit(0)
         }

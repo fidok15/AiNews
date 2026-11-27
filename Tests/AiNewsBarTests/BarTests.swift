@@ -1,14 +1,15 @@
 import AiNewsCore
+import Combine
 import Foundation
 import Testing
 @testable import AiNewsBar
 
 /// Text is the system's label colours on the system's glass, so its contrast is the
-/// system's to keep. The chips are the colours made here: they are checked on the solid
-/// ground the glass becomes under Reduce Transparency and Increase Contrast.
+/// system's to keep. The chips are the colours made here: they are checked on
+/// `Theme.solid`, a fixed test input standing for the ground the glass becomes under
+/// Reduce Transparency and Increase Contrast. Nothing is rendered here.
 @Test func chipsPassContrastOnTheSolidGround() {
     for theme in [Theme.dark, .light] {
-        #expect(theme.ink.contrast(theme.solid) >= 4.5)
         for tint in Tint.all {
             let chip = theme.solid.under(tint, theme.chipFill)
             #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
@@ -95,4 +96,48 @@ import Testing
     #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
     model.pose(tab: .news, failing: ["openai"])
     #expect(model.statusText == "1 source failed")
+}
+
+/// A second topic picked while a reload is still asking the store must not leave rows of
+/// the first topic under the second one's banner, in any period, at any moment.
+@MainActor @Test func papersNeverShowAnotherTopicThanTheOnePicked() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    // Daily is the first period a reload asks for: a paper there has `first` and lacks `second`.
+    let paper = try #require(model.papers[.daily]?.first { !$0.topics.isEmpty })
+    let first = paper.topics[0]
+    let second = try #require(Topic.allCases.first { !paper.topics.contains($0) })
+
+    // Every list the model publishes is checked against the topic it shows at that moment.
+    nonisolated(unsafe) var mixed = false
+    let watch = model.$papers.sink { papers in
+        MainActor.assumeIsolated {
+            guard let topic = model.topic else { return }
+            if papers.values.joined().contains(where: { !$0.topics.contains(topic) }) { mixed = true }
+        }
+    }
+    // The second pick lands after 0, 1, 2... of the first reload's questions to the store:
+    // each wait here is one round trip to the same actor the reload is queued on.
+    for answered in 0..<14 {
+        await model.filter(topic: nil)
+        let picking = Task { await model.filter(topic: first) }
+        await Task.yield()
+        for _ in 0..<answered { _ = try await store.saved() }
+        if model.topic != second { await model.filter(topic: second) }
+        await picking.value
+    }
+    watch.cancel()
+    #expect(!mixed)
+}
+
+@MainActor @Test func aFirstRefreshWhereEverySourceFailsSaysSo() async {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .news, failing: model.sources.map(\.id), neverFetched: true)
+    #expect(model.lastUpdated == nil)
+    #expect(model.statusText == "\(Adapters.all.count) sources failed")
+    #expect(model.statusColour == .orange)
 }

@@ -129,14 +129,15 @@ struct StatusDot: View {
 extension AppModel {
     /// System colours: they have their own variants for Increase Contrast.
     var statusColour: Color {
-        lastUpdated == nil ? .secondary : failedSources.isEmpty ? .green : .orange
+        // A failure is news even before any source has answered once.
+        !failedSources.isEmpty ? .orange : lastUpdated == nil ? .secondary : .green
     }
 
     var statusText: String {
         if refreshing { return demo ? "Refreshing" : "Checking \(sources.count) sources" }
-        if lastUpdated == nil { return "Not refreshed yet" }
         let failed = failedSources.count
-        return failed == 0 ? "All sources online" : failed == 1 ? "1 source failed" : "\(failed) sources failed"
+        if failed > 0 { return failed == 1 ? "1 source failed" : "\(failed) sources failed" }
+        return lastUpdated == nil ? "Not refreshed yet" : "All sources online"
     }
 
     func statusLine(_ source: SourceLine) -> String {
@@ -263,7 +264,8 @@ struct ItemList: View {
                 .padding(.bottom, 4)
             }
             .onChange(of: model.cursorID) { _, id in
-                if let id { withAnimation(Motion.scroll) { proxy.scrollTo(id) } }
+                // Under Reduce Motion the list jumps to the row instead of gliding.
+                if let id { withAnimation(calm ? nil : Motion.scroll) { proxy.scrollTo(id) } }
             }
             .onChange(of: model.tab) { proxy.scrollTo("top", anchor: .top) }
             .onChange(of: model.period) { proxy.scrollTo("top", anchor: .top) }
@@ -350,6 +352,7 @@ struct Row: View {
     @EnvironmentObject private var model: AppModel
     @Stored private var hover = false
     @Stored private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     private var item: Item { entry.item }
     /// The summary is what unfolds, with the other sources of a story. A repository's
@@ -380,10 +383,11 @@ struct Row: View {
                 PinButton(item: item)
                 if unfolds, item.kind != .repo {
                     Button { model.toggleExpanded(item.id) } label: {
-                        Image(systemName: "chevron.down")
+                        // The chevron turns over; under Reduce Motion the symbol is swapped instead.
+                        Image(systemName: open && calm ? "chevron.up" : "chevron.down")
                             .font(Face.glyph)
                             .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(open ? 180 : 0))
+                            .rotationEffect(.degrees(open && !calm ? 180 : 0))
                             .frame(width: 26, height: 22)
                             .contentShape(Rectangle())
                     }
