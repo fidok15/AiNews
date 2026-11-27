@@ -96,44 +96,100 @@ private func item(
 
 @Test func cleanupRemovesOldUnsavedAndKeepsOldSaved() async throws {
     try await withStore { store in
-        let oldUnsaved = item("old-unsaved", ageDays: 8)
-        let oldSaved = item("old-saved", ageDays: 30)
-        let fresh = item("fresh", ageDays: 6)
-        try await store.upsert([oldUnsaved, oldSaved, fresh])
+        let oldUnsaved = item("old-unsaved", ageDays: 31)
+        let oldSaved = item("old-saved", ageDays: 60)
+        let fresh = item("fresh", ageDays: 29)
+        // `now` is 08:00 UTC: this is 03:12 on the day the window starts, and the cutoff
+        // is rounded down to that day's midnight.
+        let firstDay = item("first-day", ageDays: 30.2)
+        try await store.upsert([oldUnsaved, oldSaved, fresh, firstDay])
         try await store.setSaved(true, id: oldSaved.id)
 
         #expect(try await store.cleanup(now: now) == 1)
 
         let left = Set(try await store.items(since: .distantPast).map(\.id))
-        #expect(left == [oldSaved.id, fresh.id])
+        #expect(left == [oldSaved.id, fresh.id, firstDay.id])
         // The saved item keeps its full content.
         #expect(try await store.item(id: oldSaved.id)?.summary == "Summary old-saved")
         #expect(try await store.saved().map(\.id) == [oldSaved.id])
     }
 }
 
-@Test func papersViewAppliesThresholdAndWindow() async throws {
+@Test func windowStartIsMidnightUTCThirtyDaysBack() {
+    let iso = { (text: String) in try! Date(text, strategy: .iso8601) }
+    #expect(Constants.windowStart(now: iso("2026-11-27T15:00:00Z")) == iso("2026-10-28T00:00:00Z"))
+    #expect(Constants.windowStart(now: iso("2026-11-27T00:00:00Z")) == iso("2026-10-28T00:00:00Z"))
+    #expect(Constants.dayStart(daysBefore: 7, now: iso("2026-11-27T23:59:59Z")) == iso("2026-11-20T00:00:00Z"))
+}
+
+/// `now` is 08:00 UTC; like Hugging Face, papers are stamped at midnight UTC of their day.
+private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
+    item(key, ageDays: Double(daysAgo) + 1.0 / 3, score: score)
+}
+
+@Test func papersPeriodsCoverDayWeekAndMonth() async throws {
     try await withStore { store in
         try await store.upsert([
-            item("top", ageDays: 5, score: 500),
-            item("good", ageDays: 1, score: 101),
-            item("at-threshold", score: 100),
-            item("no-score", score: nil),
-            item("too-old", ageDays: 8, score: 900),
-            item("news", kind: .news, score: 999),
+            // Nothing today or yesterday (a weekend): daily is the day before that.
+            paper("d2-low", daysAgo: 2, score: 5),
+            paper("d2-top", daysAgo: 2, score: 40),
+            paper("d2-unscored", daysAgo: 2, score: nil),
+            paper("d3", daysAgo: 3, score: 900),
+            paper("d7", daysAgo: 7, score: 300),  // first day of the week, kept by the rounding
+            paper("d8", daysAgo: 8, score: 800),
+            paper("d30", daysAgo: 30, score: 700),  // first day of the month
+            paper("d31", daysAgo: 31, score: 999),
+            item("news", kind: .news, ageDays: 2, score: 9999),
         ])
-        #expect(try await store.papers(now: now).map(\.title) == ["Title top", "Title good"])
+        let titles = { (period: Period) in
+            try await store.papers(period: period, now: now).map { String($0.title.dropFirst(6)) }
+        }
+        #expect(try await titles(.daily) == ["d2-top", "d2-low", "d2-unscored"])
+        #expect(try await titles(.weekly) == ["d3", "d7", "d2-top", "d2-low", "d2-unscored"])
+        #expect(try await titles(.monthly) == ["d3", "d8", "d30", "d7", "d2-top", "d2-low", "d2-unscored"])
     }
 }
 
-@Test func newsViewIsNewestFirst() async throws {
+@Test func papersPeriodsReturnAtMostTen() async throws {
     try await withStore { store in
+        #expect(Constants.paperListLimit == 10)
+        #expect(try await store.papers(period: .daily, now: now).isEmpty)
+        try await store.upsert((1...12).map { paper("p\($0)", daysAgo: 1, score: $0) })
+        for period in Period.allCases {
+            #expect(try await store.papers(period: period, now: now).map(\.score) == Array((3...12).reversed()))
+        }
+    }
+}
+
+@Test func dailyIgnoresPapersOutsideTheWindow() async throws {
+    try await withStore { store in
+        // Only an old saved paper is left: it lives in Saved, not in a period list.
+        let old = paper("old", daysAgo: 40, score: 500)
+        try await store.upsert([old])
+        try await store.setSaved(true, id: old.id)
+        #expect(try await store.papers(period: .daily, now: now).isEmpty)
+    }
+}
+
+@Test func newsPeriodsFilterByTimeNewestFirstWithoutCap() async throws {
+    try await withStore { store in
+        // `now` is not midnight, so a whole number of days back is inside the rounded day.
         try await store.upsert([
-            item("older", kind: .news, ageDays: 3, score: nil),
-            item("newer", kind: .news, ageDays: 1, score: nil),
-            item("paper", ageDays: 2),
-        ])
-        #expect(try await store.news(now: now).map(\.title) == ["Title newer", "Title older"])
+            item("d31", kind: .news, ageDays: 31, score: nil),
+            item("d30", kind: .news, ageDays: 30, score: nil),
+            item("d8", kind: .news, ageDays: 8, score: nil),
+            item("d7", kind: .news, ageDays: 7, score: nil),
+            item("d2", kind: .news, ageDays: 2, score: nil),
+            item("d1", kind: .news, ageDays: 1, score: nil),  // kept by the day rounding
+            item("paper", ageDays: 0.5),
+        ] + (1...11).map { item("h\($0)", kind: .news, ageDays: Double($0) / 100, score: nil) })
+        let titles = { (period: Period) in
+            try await store.news(period: period, now: now).map { String($0.title.dropFirst(6)) }
+        }
+        let today = (1...11).map { "h\($0)" }
+        #expect(try await titles(.daily) == today + ["d1"])
+        #expect(try await titles(.weekly) == today + ["d1", "d2", "d7"])
+        #expect(try await titles(.monthly) == today + ["d1", "d2", "d7", "d8", "d30"])
     }
 }
 

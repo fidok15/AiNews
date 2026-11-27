@@ -40,7 +40,8 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
 @Test func refreshStoresCanonicalItemsAndWritesSourceState() async throws {
     try await withStore { store in
         let adapter = FakeAdapter(source: "openai") { since, state in
-            #expect(since == Constants.windowStart(now: now))
+            // 30 days back, rounded down to the start of that UTC day (`now` is 08:00 UTC).
+            #expect(since == now.addingTimeInterval(-30 * day - 8 * 3600))
             #expect(state == nil)
             return FetchResult(
                 items: [
@@ -104,8 +105,8 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
 
 @Test func cleanupRemovesOldItemsButSparesSavedOnes() async throws {
     try await withStore { store in
-        let oldSaved = news("Old saved", url: "https://example.com/old-saved", source: "openai", ageDays: 30)
-        let oldUnsaved = news("Old unsaved", url: "https://example.com/old-unsaved", source: "openai", ageDays: 8)
+        let oldSaved = news("Old saved", url: "https://example.com/old-saved", source: "openai", ageDays: 60)
+        let oldUnsaved = news("Old unsaved", url: "https://example.com/old-unsaved", source: "openai", ageDays: 31)
         try await store.upsert([oldSaved, oldUnsaved])
         try await store.setSaved(true, id: oldSaved.id)
 
@@ -135,8 +136,8 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
         #expect(try await store.item(id: second.id)?.clusterID == first.id)
         #expect(try await store.item(id: other.id)?.clusterID == nil)
 
-        // Six days later the lead has left the window: the remaining member is alone again.
-        let later = now.addingTimeInterval(5.5 * day)
+        // A month later the lead has left the window: the remaining member is alone again.
+        let later = now.addingTimeInterval(29.5 * day)
         _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [], now: later)
         #expect(try await store.item(id: first.id) == nil)
         #expect(try await store.item(id: second.id)?.clusterID == nil)

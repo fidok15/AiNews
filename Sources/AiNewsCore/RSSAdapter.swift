@@ -18,7 +18,7 @@ public struct RSSAdapter: SourceAdapter {
         self.feedURL = feedURL
     }
 
-    /// The configured company blogs, to be appended to `Adapters.all`.
+    /// The configured company blogs, registered in `Adapters.all`.
     public static let all: [RSSAdapter] = [
         ("openai", "https://openai.com/news/rss.xml"),
         ("deepmind", "https://deepmind.google/blog/rss.xml"),

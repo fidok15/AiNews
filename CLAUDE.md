@@ -17,8 +17,9 @@ and its visual design come later and are out of scope until the user says so.
 - Targets:
   - `AiNewsCore` (library): models, store, source adapters, dedupe, refresh.
   - `ainews` (executable): thin CLI over the core, used to exercise it before
-    the UI exists (`ainews refresh`, `ainews list papers|news|saved`,
-    `ainews save <id>`, `ainews unsave <id>`).
+    the UI exists (`ainews refresh`,
+    `ainews list papers|news [daily|weekly|monthly]` (default weekly),
+    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
 
@@ -77,8 +78,9 @@ fetch) and passes it in; the adapter sends `state.etag` / `state.lastModified`
 with its request and returns `FetchResult(items:etag:lastModified:)` with the
 validators from the response. On `304` it returns no items and the validators
 it was given. After a successful fetch the refresh writes the returned
-validators back with `last_fetch = now`. `state.lastFetch` also tells the HF
-adapter which days it has already fetched once.
+validators back with `last_fetch = now`; a source that failed keeps its old
+row. `state.lastFetch` also tells the HF adapter which days it has already
+fetched once, and the Anthropic adapter which articles it has already opened.
 
 Adapters are registered in one place: `Adapters.all` in
 `Sources/AiNewsCore/SourceAdapter.swift`.
@@ -100,37 +102,50 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
 
 Rules, all three are required:
 
-1. **Window in the adapter.** Adapters drop items older than the 7 day window
+1. **Window in the adapter.** Adapters drop items older than the 30 day window
    before anything is stored. Cleanup only removes what fell out of the
-   window, so a removed item can never be fetched again.
+   window, so a removed item can never be fetched again. The window is the
+   same for papers and news and starts at midnight UTC, 30 days back
+   (`Constants.windowStart`): the refresh passes that as `since` and cleanup
+   uses it as the cutoff. Rounding to the day matters because several sources
+   stamp items at midnight UTC.
 2. **Upsert.** `ON CONFLICT(url) DO UPDATE` refreshes `score`, `fetched_at`
    and `extra` only. It never touches `saved` or `cluster_id`.
 3. **Cleanup spares saved items.**
    `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
 
-Views:
+Views. Papers and News are each split by `Period` (daily, weekly, monthly),
+by `published_at`; an item can be in more than one period. Weekly is the last
+7 days and monthly the last 30, both starting at midnight UTC.
 
-- Papers: `kind='paper' AND score > 100` within the last 7 days, by score.
-- News: `kind='news'` within the last 7 days, newest first. The window keeps
-  old saved news in Saved only.
+- Papers: `Store.papers(period:)`, the 10 most upvoted papers of the period,
+  by score. There is no upvote threshold. `published_at` is the day the paper
+  was featured. Daily is the most recent featured day that has any papers,
+  not the last 24 hours (a weekend or an early morning UTC has none).
+- News: `Store.news(period:)`, all `kind='news'` of the period, newest first.
+  News has no popularity score, so a period is only a time filter and there
+  is no cap. Daily starts at midnight UTC of the day that 24 hours ago falls
+  in, because some sources give dates at day precision. Old saved news is in
+  Saved only.
 - Saved: `saved = 1`.
 
-The 7 day window and the 100 upvote threshold are named constants in one place.
+The 30 day window, the list size of 10 and the period lengths are named
+constants in one place (`Constants`).
 
 ## Sources
 
 | Source | How | Notes |
 |---|---|---|
-| HF Daily Papers | JSON `huggingface.co/api/daily_papers?date=YYYY-MM-DD` | upvotes, abstract, arXiv id, GitHub repo and stars |
-| OpenAI | RSS `openai.com/news/rss.xml` | |
+| HF Daily Papers | JSON `huggingface.co/api/daily_papers?date=YYYY-MM-DD` | upvotes, abstract, arXiv id, GitHub repo and stars; `limit=100` gets a whole day in one request (default 50); every paper is stamped midnight UTC of its featured day; no validators |
+| OpenAI | RSS `openai.com/news/rss.xml` | no `ETag` or `Last-Modified`, always a full fetch |
 | Google DeepMind | RSS `deepmind.google/blog/rss.xml` | |
-| Google AI | RSS `blog.google/technology/ai/rss/` | |
+| Google AI | RSS `blog.google/technology/ai/rss/` | no `ETag` or `Last-Modified`, always a full fetch |
 | Mistral | RSS `mistral.ai/rss.xml` | served as `text/plain` |
 | Hugging Face blog | RSS `huggingface.co/blog/feed.xml` | |
 | NVIDIA | RSS `blogs.nvidia.com/feed/` | |
-| Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS; title from the article `<title>` |
-| Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap; most fragile source |
+| Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
+| Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
 
 Prefer the most stable method available: JSON API, then RSS, then sitemap,
 then HTML. No headless browser.
@@ -138,9 +153,13 @@ then HTML. No headless browser.
 ## Being a polite, cheap client
 
 - Conditional GET on every feed: send `If-None-Match` / `If-Modified-Since`
-  from `source_state`; on `304` do nothing, no parsing.
-- HF Papers is fetched per day. Only the last 3 days are refetched (upvotes
-  still move there); older days in the window are fetched once.
+  from `source_state`; on `304` do nothing, no parsing. Sources that send no
+  validators (see the table) are fetched in full every time.
+- HF Papers is fetched per day: the whole window on the first run (31
+  requests), afterwards only the last 3 days (upvotes still move there) plus
+  any days missed since the last fetch. Older days are fetched once.
+- Anthropic opens only articles whose sitemap `lastmod` is newer than the
+  last successful fetch, at most 60 per refresh.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue.
@@ -157,7 +176,8 @@ Duplicates are grouped, never deleted.
 2. **Title similarity (fuzzy).** Normalise (lower case, strip punctuation and
    filler such as "introducing", "announcing"), then token Jaccard. Compare
    only items published within 3 days of each other. Matches share a
-   `clusterID`; the item from the company's own source is the cluster's lead.
+   `clusterID`; the earliest published item is the cluster's lead and its id
+   is the cluster id.
 
 Embeddings are deliberately not built. Add them only if fuzzy matching is
 shown to miss real duplicates.

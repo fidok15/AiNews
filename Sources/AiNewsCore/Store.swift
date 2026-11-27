@@ -99,19 +99,41 @@ public actor Store {
         return Int(sqlite3_changes(db))
     }
 
-    /// Papers view: papers in the window with more upvotes than the threshold, best first.
-    public func papers(now: Date = Date()) throws -> [Item] {
-        try items(
-            "WHERE kind = 'paper' AND score > ? AND published_at >= ? ORDER BY score DESC, published_at DESC",
-            [Constants.paperUpvoteThreshold, Constants.windowStart(now: now).timeIntervalSince1970]
+    /// Papers view: the most upvoted papers of the period, best first, at most
+    /// `Constants.paperListLimit`. Periods go by `published_at`, the day a paper was featured.
+    ///
+    /// Daily is the most recent featured day in the window that has any papers, not the
+    /// last 24 hours: every paper is stamped at midnight UTC and a weekend or an early
+    /// morning has none.
+    public func papers(period: Period, now: Date = Date()) throws -> [Item] {
+        let filter: String
+        let start: Date
+        switch period {
+        case .daily:
+            filter = """
+                CAST(published_at / 86400 AS INTEGER) = (
+                    SELECT CAST(MAX(published_at) / 86400 AS INTEGER) FROM items
+                    WHERE kind = 'paper' AND published_at >= ?
+                )
+                """
+            start = Constants.windowStart(now: now)
+        case .weekly, .monthly:
+            filter = "published_at >= ?"
+            start = Constants.dayStart(daysBefore: period.days, now: now)
+        }
+        return try items(
+            "WHERE kind = 'paper' AND \(filter) ORDER BY score DESC, published_at DESC LIMIT ?",
+            [start.timeIntervalSince1970, Constants.paperListLimit]
         )
     }
 
-    /// News view: news in the window, newest first.
-    public func news(now: Date = Date()) throws -> [Item] {
+    /// News view: all news of one period, newest first. News has no score, so a period is
+    /// only a time filter and there is no cap. Every period starts at midnight UTC (daily:
+    /// of the day 24 hours ago) because some sources give dates at day precision.
+    public func news(period: Period, now: Date = Date()) throws -> [Item] {
         try items(
             "WHERE kind = 'news' AND published_at >= ? ORDER BY published_at DESC",
-            [Constants.windowStart(now: now).timeIntervalSince1970]
+            [Constants.dayStart(daysBefore: period.days, now: now).timeIntervalSince1970]
         )
     }
 

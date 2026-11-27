@@ -8,8 +8,10 @@ public struct AnthropicAdapter: SourceAdapter {
     static let sitemapURL = URL(string: "https://www.anthropic.com/sitemap.xml")!
     /// Ceiling: a bulk edit can touch dozens of old articles at once (seen live). Only the
     /// most recently modified ones are opened per refresh; the rest are skipped, which loses
-    /// an article only if more than this many change between two refreshes.
-    static let maxArticleFetches = 20
+    /// an article only if more than this many change between two refreshes. Sized for the
+    /// first fetch, which sees every article modified in the 30 day window (54 seen live,
+    /// 4 of them published in the window); later fetches open only what changed since.
+    static let maxArticleFetches = 60
     /// The sitemap is served from a cache, so an entry can show up a while after its `lastmod`.
     /// Ceiling: an entry that appears later than this after its `lastmod` is missed.
     static let lastmodSlack: TimeInterval = 2 * 3600

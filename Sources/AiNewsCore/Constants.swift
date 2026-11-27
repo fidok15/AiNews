@@ -2,10 +2,13 @@ import Foundation
 
 public enum Constants {
     /// Items older than this are outside the window: adapters drop them, cleanup deletes them.
-    public static let windowDays = 7
-    public static let window: TimeInterval = TimeInterval(windowDays) * 86_400
-    /// A paper shows in the Papers view only with strictly more upvotes than this.
-    public static let paperUpvoteThreshold = 100
+    /// Must cover the longest period.
+    public static let windowDays = 30
+    /// Each Papers list (daily, weekly, monthly) shows at most this many papers.
+    public static let paperListLimit = 10
+    /// How far back the weekly and monthly lists reach.
+    public static let weekDays = 7
+    public static let monthDays = 30
 
     /// Background refresh runs at most this often.
     public static let backgroundRefreshInterval: TimeInterval = 3600
@@ -17,8 +20,32 @@ public enum Constants {
     /// Only items published within this many days of each other are compared.
     public static let clusterMaxDaySpan = 3
 
-    /// Start of the window relative to `now`.
+    /// Start of the window relative to `now`. The refresh's `since`, the cleanup cutoff and
+    /// the views all use this one value, so nothing is deleted and then fetched again.
     public static func windowStart(now: Date = Date()) -> Date {
-        now.addingTimeInterval(-window)
+        dayStart(daysBefore: windowDays, now: now)
+    }
+
+    /// Midnight UTC of the day `days` days before `now`. Rounded down to the day because
+    /// several sources stamp items at midnight UTC: an unrounded cutoff would drop the
+    /// part of its day that came before the time of day of `now`.
+    public static func dayStart(daysBefore days: Int, now: Date = Date()) -> Date {
+        // UTC has no daylight saving, so a day is always 86 400 s.
+        let cutoff = now.timeIntervalSince1970 - TimeInterval(days) * 86_400
+        return Date(timeIntervalSince1970: (cutoff / 86_400).rounded(.down) * 86_400)
+    }
+}
+
+/// The three lists of every content view. An item can be in more than one.
+public enum Period: String, Sendable, CaseIterable {
+    case daily, weekly, monthly
+
+    /// How many days back the period reaches.
+    var days: Int {
+        switch self {
+        case .daily: 1
+        case .weekly: Constants.weekDays
+        case .monthly: Constants.monthDays
+        }
     }
 }

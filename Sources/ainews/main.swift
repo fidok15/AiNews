@@ -3,7 +3,8 @@ import Foundation
 
 let usage = """
     usage: ainews refresh
-           ainews list papers|news|saved
+           ainews list papers|news [daily|weekly|monthly]
+           ainews list saved
            ainews save <id>
            ainews unsave <id>
     """
@@ -13,9 +14,11 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-/// `clusterSizes` maps a cluster id to how many stored items share it.
-func show(_ items: [Item], clusterSizes: [String: Int]) {
+func show(_ items: [Item], store: Store) async throws {
     if items.isEmpty { print("nothing here") }
+    // Cluster id to how many stored items share it.
+    let clustered = try await store.items(since: .distantPast).compactMap(\.clusterID)
+    let clusterSizes = Dictionary(clustered.map { ($0, 1) }, uniquingKeysWith: +)
     let day = Date.ISO8601FormatStyle().year().month().day()
     for item in items {
         let score = item.score.map { " \($0)▲" } ?? ""
@@ -38,19 +41,15 @@ do {
     case ("refresh", nil, 1):
         // Adapters are registered in Sources/AiNewsCore/SourceAdapter.swift (`Adapters.all`).
         let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all)
-        if summary.sources.isEmpty { print("no adapters registered yet") }
         for result in summary.sources {
             print("\(result.source): \(result.itemCount.map { "\($0) items" } ?? "failed: \(result.error ?? "")")")
         }
         print("removed \(summary.removed) old items")
-    case ("list", let view?, 2) where ["papers", "news", "saved"].contains(view):
-        let items = switch view {
-        case "papers": try await store.papers()
-        case "news": try await store.news()
-        default: try await store.saved()
-        }
-        let clustered = try await store.items(since: .distantPast).compactMap(\.clusterID)
-        show(items, clusterSizes: Dictionary(clustered.map { ($0, 1) }, uniquingKeysWith: +))
+    case ("list", let view?, 2...3) where ["papers", "news"].contains(view):
+        guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else { fail(usage) }
+        try await show(view == "papers" ? store.papers(period: period) : store.news(period: period), store: store)
+    case ("list", "saved"?, 2):
+        try await show(store.saved(), store: store)
     case ("save", let id?, 2), ("unsave", let id?, 2):
         let saved = args[0] == "save"
         guard try await store.setSaved(saved, id: id) else { fail("no item with id \(id)") }
