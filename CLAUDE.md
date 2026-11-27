@@ -18,8 +18,8 @@ and its visual design come later and are out of scope until the user says so.
   - `AiNewsCore` (library): models, store, source adapters, dedupe, refresh.
   - `ainews` (executable): thin CLI over the core, used to exercise it before
     the UI exists (`ainews refresh`,
-    `ainews list papers [daily|weekly|monthly]` (default weekly),
-    `ainews list news|saved`, `ainews save <id>`, `ainews unsave <id>`).
+    `ainews list papers|news [daily|weekly|monthly]` (default weekly),
+    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
 
@@ -115,18 +115,19 @@ Rules, all three are required:
    `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
 
-Views:
+Views. Papers and News are each split by `Period` (daily, weekly, monthly),
+by `published_at`; an item can be in more than one period. Weekly is the last
+7 days and monthly the last 30, both starting at midnight UTC.
 
-- Papers: `Store.papers(period:)`, the 10 most upvoted papers of a
-  `PaperPeriod`, by score. There is no upvote threshold. Periods go by
-  `published_at`, the day the paper was featured, and a paper can be in more
-  than one:
-  - daily: the most recent featured day that has any papers, not the last 24
-    hours (a weekend or an early morning UTC has none);
-  - weekly: the last 7 days;
-  - monthly: the last 30 days.
-- News: `kind='news'` in the whole window, newest first. The window keeps
-  old saved news in Saved only.
+- Papers: `Store.papers(period:)`, the 10 most upvoted papers of the period,
+  by score. There is no upvote threshold. `published_at` is the day the paper
+  was featured. Daily is the most recent featured day that has any papers,
+  not the last 24 hours (a weekend or an early morning UTC has none).
+- News: `Store.news(period:)`, all `kind='news'` of the period, newest first.
+  News has no popularity score, so a period is only a time filter and there
+  is no cap. Daily starts at midnight UTC of the day that 24 hours ago falls
+  in, because some sources give dates at day precision. Old saved news is in
+  Saved only.
 - Saved: `saved = 1`.
 
 The 30 day window, the list size of 10 and the period lengths are named

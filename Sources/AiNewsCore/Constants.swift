@@ -2,13 +2,13 @@ import Foundation
 
 public enum Constants {
     /// Items older than this are outside the window: adapters drop them, cleanup deletes them.
-    /// Must cover the longest paper period.
+    /// Must cover the longest period.
     public static let windowDays = 30
     /// Each Papers list (daily, weekly, monthly) shows at most this many papers.
     public static let paperListLimit = 10
-    /// How far back the weekly and monthly Papers lists reach.
-    public static let paperWeekDays = 7
-    public static let paperMonthDays = 30
+    /// How far back the weekly and monthly lists reach.
+    public static let weekDays = 7
+    public static let monthDays = 30
 
     /// Background refresh runs at most this often.
     public static let backgroundRefreshInterval: TimeInterval = 3600
@@ -36,7 +36,16 @@ public enum Constants {
     }
 }
 
-/// The three lists of the Papers view. A paper can be in more than one.
-public enum PaperPeriod: String, Sendable, CaseIterable {
+/// The three lists of every content view. An item can be in more than one.
+public enum Period: String, Sendable, CaseIterable {
     case daily, weekly, monthly
+
+    /// How many days back the period reaches.
+    var days: Int {
+        switch self {
+        case .daily: 1
+        case .weekly: Constants.weekDays
+        case .monthly: Constants.monthDays
+        }
+    }
 }

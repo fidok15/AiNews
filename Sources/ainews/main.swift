@@ -3,8 +3,8 @@ import Foundation
 
 let usage = """
     usage: ainews refresh
-           ainews list papers [daily|weekly|monthly]
-           ainews list news|saved
+           ainews list papers|news [daily|weekly|monthly]
+           ainews list saved
            ainews save <id>
            ainews unsave <id>
     """
@@ -45,11 +45,11 @@ do {
             print("\(result.source): \(result.itemCount.map { "\($0) items" } ?? "failed: \(result.error ?? "")")")
         }
         print("removed \(summary.removed) old items")
-    case ("list", "papers"?, 2), ("list", "papers"?, 3):
-        guard let period = args.count == 2 ? .weekly : PaperPeriod(rawValue: args[2]) else { fail(usage) }
-        try await show(store.papers(period: period), store: store)
-    case ("list", let view?, 2) where ["news", "saved"].contains(view):
-        try await show(view == "news" ? store.news() : store.saved(), store: store)
+    case ("list", let view?, 2...3) where ["papers", "news"].contains(view):
+        guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else { fail(usage) }
+        try await show(view == "papers" ? store.papers(period: period) : store.news(period: period), store: store)
+    case ("list", "saved"?, 2):
+        try await show(store.saved(), store: store)
     case ("save", let id?, 2), ("unsave", let id?, 2):
         let saved = args[0] == "save"
         guard try await store.setSaved(saved, id: id) else { fail("no item with id \(id)") }

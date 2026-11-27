@@ -105,7 +105,7 @@ public actor Store {
     /// Daily is the most recent featured day in the window that has any papers, not the
     /// last 24 hours: every paper is stamped at midnight UTC and a weekend or an early
     /// morning has none.
-    public func papers(period: PaperPeriod, now: Date = Date()) throws -> [Item] {
+    public func papers(period: Period, now: Date = Date()) throws -> [Item] {
         let filter: String
         let start: Date
         switch period {
@@ -117,12 +117,9 @@ public actor Store {
                 )
                 """
             start = Constants.windowStart(now: now)
-        case .weekly:
+        case .weekly, .monthly:
             filter = "published_at >= ?"
-            start = Constants.dayStart(daysBefore: Constants.paperWeekDays, now: now)
-        case .monthly:
-            filter = "published_at >= ?"
-            start = Constants.dayStart(daysBefore: Constants.paperMonthDays, now: now)
+            start = Constants.dayStart(daysBefore: period.days, now: now)
         }
         return try items(
             "WHERE kind = 'paper' AND \(filter) ORDER BY score DESC, published_at DESC LIMIT ?",
@@ -130,11 +127,13 @@ public actor Store {
         )
     }
 
-    /// News view: news in the window, newest first.
-    public func news(now: Date = Date()) throws -> [Item] {
+    /// News view: all news of one period, newest first. News has no score, so a period is
+    /// only a time filter and there is no cap. Every period starts at midnight UTC (daily:
+    /// of the day 24 hours ago) because some sources give dates at day precision.
+    public func news(period: Period, now: Date = Date()) throws -> [Item] {
         try items(
             "WHERE kind = 'news' AND published_at >= ? ORDER BY published_at DESC",
-            [Constants.windowStart(now: now).timeIntervalSince1970]
+            [Constants.dayStart(daysBefore: period.days, now: now).timeIntervalSince1970]
         )
     }
 

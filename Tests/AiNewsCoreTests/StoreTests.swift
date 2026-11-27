@@ -141,7 +141,7 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
             paper("d31", daysAgo: 31, score: 999),
             item("news", kind: .news, ageDays: 2, score: 9999),
         ])
-        let titles = { (period: PaperPeriod) in
+        let titles = { (period: Period) in
             try await store.papers(period: period, now: now).map { String($0.title.dropFirst(6)) }
         }
         #expect(try await titles(.daily) == ["d2-top", "d2-low", "d2-unscored"])
@@ -155,7 +155,7 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
         #expect(Constants.paperListLimit == 10)
         #expect(try await store.papers(period: .daily, now: now).isEmpty)
         try await store.upsert((1...12).map { paper("p\($0)", daysAgo: 1, score: $0) })
-        for period in PaperPeriod.allCases {
+        for period in Period.allCases {
             #expect(try await store.papers(period: period, now: now).map(\.score) == Array((3...12).reversed()))
         }
     }
@@ -171,15 +171,25 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     }
 }
 
-@Test func newsViewIsTheWholeWindowNewestFirst() async throws {
+@Test func newsPeriodsFilterByTimeNewestFirstWithoutCap() async throws {
     try await withStore { store in
+        // `now` is not midnight, so a whole number of days back is inside the rounded day.
         try await store.upsert([
-            item("too-old", kind: .news, ageDays: 31, score: nil),
-            item("older", kind: .news, ageDays: 29, score: nil),
-            item("newer", kind: .news, ageDays: 1, score: nil),
-            item("paper", ageDays: 2),
-        ])
-        #expect(try await store.news(now: now).map(\.title) == ["Title newer", "Title older"])
+            item("d31", kind: .news, ageDays: 31, score: nil),
+            item("d30", kind: .news, ageDays: 30, score: nil),
+            item("d8", kind: .news, ageDays: 8, score: nil),
+            item("d7", kind: .news, ageDays: 7, score: nil),
+            item("d2", kind: .news, ageDays: 2, score: nil),
+            item("d1", kind: .news, ageDays: 1, score: nil),  // kept by the day rounding
+            item("paper", ageDays: 0.5),
+        ] + (1...11).map { item("h\($0)", kind: .news, ageDays: Double($0) / 100, score: nil) })
+        let titles = { (period: Period) in
+            try await store.news(period: period, now: now).map { String($0.title.dropFirst(6)) }
+        }
+        let today = (1...11).map { "h\($0)" }
+        #expect(try await titles(.daily) == today + ["d1"])
+        #expect(try await titles(.weekly) == today + ["d1", "d2", "d7"])
+        #expect(try await titles(.monthly) == today + ["d1", "d2", "d7", "d8", "d30"])
     }
 }
 
