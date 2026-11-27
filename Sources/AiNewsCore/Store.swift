@@ -73,9 +73,14 @@ public actor Store {
     ///   is fetched again and the other way round;
     /// - a missing score does not erase a stored one;
     /// - the publisher's source, title, summary and date replace a community post's.
-    /// Papers and repositories keep the plain refresh: their `extra` is replaced.
+    /// Papers and repositories keep the plain refresh: their `extra` is replaced. A paper
+    /// keeps two keys through it, `arxiv_categories` and `topics`: the adapter does not
+    /// know them, the refresh adds them afterwards (`Refresh.labelPapers`).
     public func upsert(_ items: [Item]) throws {
         let news = "items.kind = 'news'"
+        // A key the stored row does not have is a JSON null here, which json_patch ignores.
+        let kept = ["arxiv_categories", "topics"].map { "'\($0)', json_extract(items.extra, '$.\($0)')" }
+        let paperExtra = "json_patch(excluded.extra, json_object(\(kept.joined(separator: ", "))))"
         let publisherTakesOver = "\(news) AND items.score IS NOT NULL AND excluded.score IS NULL"
         let owned = { (column: String) in
             "\(column) = CASE WHEN \(publisherTakesOver) THEN excluded.\(column) ELSE items.\(column) END"
@@ -84,7 +89,10 @@ public actor Store {
             DO UPDATE SET
                 fetched_at = excluded.fetched_at,
                 score = CASE WHEN \(news) THEN COALESCE(excluded.score, items.score) ELSE excluded.score END,
-                extra = CASE WHEN \(news) THEN json_patch(items.extra, excluded.extra) ELSE excluded.extra END,
+                extra = CASE
+                    WHEN \(news) THEN json_patch(items.extra, excluded.extra)
+                    WHEN items.kind = 'paper' THEN \(paperExtra)
+                    ELSE excluded.extra END,
                 \(["source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
             """
         let sql = """
@@ -158,7 +166,10 @@ public actor Store {
     /// Daily is the most recent featured day in the window that has any papers, not the
     /// last 24 hours: every paper is stamped at midnight UTC and a weekend or an early
     /// morning has none.
-    public func papers(period: Period, now: Date = Date()) throws -> [Item] {
+    ///
+    /// With a `topic` the list is the most upvoted papers of the period that carry that
+    /// label; daily is still the most recent featured day, whatever its papers are about.
+    public func papers(period: Period, topic: Topic? = nil, now: Date = Date()) throws -> [Item] {
         let filter: String
         let start: Date
         switch period {
@@ -174,9 +185,11 @@ public actor Store {
             filter = "published_at >= ?"
             start = Constants.dayStart(daysBefore: period.days, now: now)
         }
+        // `topics` is a comma-separated list of keys.
+        let labelled = topic == nil ? "" : "AND instr(',' || json_extract(extra, '$.topics') || ',', ?) > 0"
         return try items(
-            "WHERE kind = 'paper' AND \(filter) ORDER BY score DESC, published_at DESC LIMIT ?",
-            [start.timeIntervalSince1970, Constants.paperListLimit]
+            "WHERE kind = 'paper' AND \(filter) \(labelled) ORDER BY score DESC, published_at DESC LIMIT ?",
+            [start.timeIntervalSince1970] + (topic.map { [",\($0.rawValue),"] } ?? []) + [Constants.paperListLimit]
         )
     }
 
@@ -211,6 +224,13 @@ public actor Store {
     @discardableResult
     public func setSaved(_ saved: Bool, id: String) throws -> Bool {
         try run("UPDATE items SET saved = ? WHERE id = ?", [saved, id])
+        return sqlite3_changes(db) > 0
+    }
+
+    /// Replaces an item's `extra`. Returns false when no item has this id.
+    @discardableResult
+    public func setExtra(_ extra: [String: String], id: String) throws -> Bool {
+        try run("UPDATE items SET extra = ? WHERE id = ?", [String(decoding: try JSONEncoder().encode(extra), as: UTF8.self), id])
         return sqlite3_changes(db) > 0
     }
 

@@ -3,7 +3,8 @@ import Foundation
 
 let usage = """
     usage: ainews refresh
-           ainews list papers|news|repos [daily|weekly|monthly]
+           ainews list papers [daily|weekly|monthly] [label]
+           ainews list news|repos [daily|weekly|monthly]
            ainews list saved
            ainews save <id>
            ainews unsave <id>
@@ -29,6 +30,7 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
         let similar = others > 0 ? " [+\(others) similar]" : ""
         print("\(item.id)  \(item.publishedAt.formatted(day))  \(item.source)\(score)\(gained)\(saved)\(similar)")
         print("    \(item.title)")
+        if !item.topics.isEmpty { print("    \(item.topics.map(\.name).joined(separator: " · "))") }
         print("    \(item.url)")
         // The discussion behind the points, also on a company post that Hacker News links to.
         if let discussion = item.extra["hn_url"], discussion != item.url {
@@ -51,12 +53,27 @@ do {
             print("\(result.source): \(result.itemCount.map { "\($0) items" } ?? "failed: \(result.error ?? "")")")
         }
         print("removed \(summary.removed) old items")
-    case ("list", let view?, 2...3) where ["papers", "news", "repos"].contains(view):
+        if let error = summary.categoriesError { print("arxiv categories: failed: \(error)") }
+    case ("list", "papers"?, 2...4):
+        // A period and a label, each optional. A label is a key: `ainews list papers monthly audio`.
+        var period = Period.weekly
+        var topic: Topic?
+        for (index, arg) in args.dropFirst(2).enumerated() {
+            if index == 0, let given = Period(rawValue: arg) {
+                period = given
+            } else if topic == nil, let given = Topic(rawValue: arg) {
+                topic = given
+            } else {
+                fail("\(usage)\nlabels: \(Topic.allCases.map(\.rawValue).joined(separator: " "))")
+            }
+        }
+        try await show(store.papers(period: period, topic: topic), store: store)
+    case ("list", let view?, 2...3) where ["news", "repos"].contains(view):
         guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else { fail(usage) }
-        switch view {
-        case "papers": try await show(store.papers(period: period), store: store)
-        case "news": try await show(store.news(period: period), store: store)
-        default: try await show(store.repos(period: period), store: store, period: period)
+        if view == "news" {
+            try await show(store.news(period: period), store: store)
+        } else {
+            try await show(store.repos(period: period), store: store, period: period)
         }
     case ("list", "saved"?, 2):
         try await show(store.saved(), store: store)
