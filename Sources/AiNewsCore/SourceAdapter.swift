@@ -42,5 +42,6 @@ public protocol SourceAdapter: Sendable {
 /// The one place adapters are registered. Add a company: write its adapter, append it here.
 public enum Adapters {
     public static let all: [any SourceAdapter] =
-        [HFPapersAdapter()] + RSSAdapter.all + [AnthropicAdapter(), MetaAIAdapter(), GitHubTrendingAdapter()]
+        [HFPapersAdapter()] + RSSAdapter.all
+        + [AnthropicAdapter(), MetaAIAdapter(), GitHubTrendingAdapter(), HackerNewsAdapter()]
 }

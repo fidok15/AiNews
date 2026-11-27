@@ -1,0 +1,119 @@
+{
+ "exhaustive": {
+  "nbHits": true
+ },
+ "exhaustiveNbHits": true,
+ "hits": [
+  {
+   "author": "weli",
+   "created_at_i": 1795538744,
+   "num_comments": 359,
+   "objectID": "50630809",
+   "points": 470,
+   "title": "Ask HN: Anthropic is accusing my company of distilling. How can I prove I'm not?"
+  },
+  {
+   "author": "lwhsiao",
+   "created_at_i": 1795192146,
+   "num_comments": 146,
+   "objectID": "50577265",
+   "points": 494,
+   "title": "Language Models Can Rewrite Their Own Weights",
+   "url": "https://arxiv.org/abs/2611.21885"
+  },
+  {
+   "author": "bearsyankees",
+   "created_at_i": 1794867278,
+   "num_comments": 136,
+   "objectID": "50524165",
+   "points": 258,
+   "title": "United Airlines experiencing a widespread system outage, airline says",
+   "url": "https://www.cnn.com/2026/11/16/us/united-airlines-outage"
+  },
+  {
+   "author": "scottjg",
+   "created_at_i": 1794520989,
+   "num_comments": 225,
+   "objectID": "50474959",
+   "points": 806,
+   "title": "Reverse engineering my Coway air purifier to ditch the cloud",
+   "url": "https://scottjg.com/posts/2026-11-11-reverse-engineering-my-coway-air-purifier-to-ditch-the-cloud/"
+  },
+  {
+   "author": "meetpateltech",
+   "created_at_i": 1794250589,
+   "num_comments": 8,
+   "objectID": "50429906",
+   "points": 1000,
+   "title": "Claude Fable 5.2 and Mythos 5.2",
+   "url": "https://www.anthropic.com/claude-fable-and-mythos-5-2"
+  },
+  {
+   "author": "lairv",
+   "created_at_i": 1794247270,
+   "num_comments": 1056,
+   "objectID": "50429068",
+   "points": 926,
+   "title": "Claude Fable 5.2 and Mythos 5.2",
+   "url": "https://www.anthropic.com/claude-fable-and-mythos-5-2"
+  },
+  {
+   "author": "jameslk",
+   "created_at_i": 1793787027,
+   "num_comments": 202,
+   "objectID": "50363461",
+   "points": 738,
+   "title": "Tell HN: Gemini trains on chat history, even for subscribers (personal accounts)"
+  },
+  {
+   "author": "timr",
+   "created_at_i": 1793416964,
+   "num_comments": 203,
+   "objectID": "50312922",
+   "points": 188,
+   "title": "OpenAI raises less than half of $30B target",
+   "url": "https://www.wsj.com/tech/ai/openai-raises-less-than-half-of-30-billion-target-in-latest-round-91aecdc5"
+  },
+  {
+   "author": "ibobev",
+   "created_at_i": 1793285875,
+   "num_comments": 334,
+   "objectID": "50290177",
+   "points": 614,
+   "title": "LLM Voice",
+   "url": "https://martinfowler.com/bliki/LLM-Voice.html"
+  },
+  {
+   "author": "kuberwastaken",
+   "created_at_i": 1793283201,
+   "num_comments": 441,
+   "objectID": "50289418",
+   "points": 1732,
+   "title": "We're releasing the weights of Mistral Large 4",
+   "url": "https://mistral.ai/news/mistral-large-4-oss/"
+  }
+ ],
+ "hitsPerPage": 1000,
+ "nbHits": 160,
+ "nbPages": 1,
+ "page": 0,
+ "params": "query=ai+llm+openai+anthropic+claude+gpt+chatgpt+gemini+codex+copilot+deepmind+mistral+llama+qwen+deepseek+grok+agi+transformer+inference+model+weight+agentic&tags=story&optionalWords=ai+llm+openai+anthropic+claude+gpt+chatgpt+gemini+codex+copilot+deepmind+mistral+llama+qwen+deepseek+grok+agi+transformer+inference+model+weight+agentic&restrictSearchableAttributes=title&queryType=prefixNone&typoTolerance=false&numericFilters=points%3E%3D200%2Ccreated_at_i%3E%3D1793145600&hitsPerPage=1000&attributesToRetrieve=title%2Curl%2Cpoints%2Cnum_comments%2Cauthor%2Ccreated_at_i&advancedSyntax=true&analyticsTags=backend",
+ "processingTimeMS": 3,
+ "processingTimingsMS": {
+  "_request": {
+   "roundTrip": 17
+  },
+  "afterFetch": {
+   "format": {
+    "highlighting": 2,
+    "total": 2
+   }
+  },
+  "fetch": {
+   "total": 1
+  },
+  "total": 3
+ },
+ "query": "ai llm openai anthropic claude gpt chatgpt gemini codex copilot deepmind mistral llama qwen deepseek grok agi transformer inference model weight agentic",
+ "serverTimeMS": 6
+}

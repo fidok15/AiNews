@@ -213,3 +213,89 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
         #expect(try await store.sourceState(for: "openai") == second)
     }
 }
+
+// MARK: A company post and a community post with the same url
+
+private let articleURL = "https://mistral.ai/news/mistral-large-4-oss"
+
+private func company(extra: [String: String] = [:]) -> Item {
+    Item(
+        id: Item.makeID(canonicalKey: articleURL), kind: .news, source: "mistral",
+        title: "Mistral Large 4 is open", url: articleURL, summary: "From the feed",
+        publishedAt: now.addingTimeInterval(-2 * day), extra: extra, fetchedAt: now)
+}
+
+private func community(points: Int, comments: Int) -> Item {
+    Item(
+        id: Item.makeID(canonicalKey: articleURL), kind: .news, source: "hackernews",
+        title: "We're releasing the weights of Mistral Large 4", url: articleURL,
+        publishedAt: now.addingTimeInterval(-1.5 * day), score: points,
+        extra: [
+            "hn_url": "https://news.ycombinator.com/item?id=50289418",
+            "hn_points": "\(points)", "hn_comments": "\(comments)",
+        ],
+        fetchedAt: now)
+}
+
+@Test func companyAndCommunityPostMergeIntoOneCompanyRowInEitherOrder() async throws {
+    for companyFirst in [true, false] {
+        try await withStore { store in
+            let arrivals = companyFirst
+                ? [company(), community(points: 1700, comments: 400)]
+                : [community(points: 1700, comments: 400), company()]
+            for arrival in arrivals { try await store.upsert([arrival]) }
+
+            let rows = try await store.news(period: .weekly, now: now)
+            #expect(rows.count == 1)
+            let row = try #require(rows.first)
+            // The company's row ...
+            #expect(row.source == "mistral")
+            #expect(row.title == "Mistral Large 4 is open")
+            #expect(row.summary == "From the feed")
+            #expect(row.publishedAt == company().publishedAt)
+            // ... with the community's numbers attached.
+            #expect(row.score == 1700)
+            #expect(row.extra == community(points: 1700, comments: 400).extra)
+        }
+    }
+}
+
+@Test func laterRefreshesFromEitherSideKeepTheOtherSidesFields() async throws {
+    try await withStore { store in
+        try await store.upsert([community(points: 1700, comments: 400)])
+        try await store.upsert([company()])
+        #expect(try await store.setSaved(true, id: company().id))
+
+        // The company feed again, now with a key of its own: the points stay.
+        try await store.upsert([company(extra: ["category": "release"])])
+        var row = try #require(try await store.item(id: company().id))
+        #expect(row.score == 1700)
+        #expect(row.extra["hn_points"] == "1700" && row.extra["category"] == "release")
+
+        // Hacker News again with moved numbers: they update, the row stays the company's.
+        try await store.upsert([community(points: 1732, comments: 441)])
+        row = try #require(try await store.item(id: company().id))
+        #expect(row.source == "mistral" && row.title == "Mistral Large 4 is open")
+        #expect(row.summary == "From the feed")
+        #expect(row.score == 1732)
+        #expect(row.extra == [
+            "hn_url": "https://news.ycombinator.com/item?id=50289418",
+            "hn_points": "1732", "hn_comments": "441", "category": "release",
+        ])
+        #expect(row.saved)
+    }
+}
+
+@Test func communityOnlyPostKeepsItsOwnTitleAndPapersStillReplaceExtra() async throws {
+    try await withStore { store in
+        try await store.upsert([community(points: 300, comments: 10)])
+        try await store.upsert([community(points: 350, comments: 12)])
+        let row = try #require(try await store.item(id: company().id))
+        #expect(row.source == "hackernews" && row.score == 350 && row.extra["hn_comments"] == "12")
+
+        // Not news: a key that is gone from the source is gone from the row.
+        try await store.upsert([item("p", extra: ["github_url": "x", "authors": "A"])])
+        try await store.upsert([item("p", extra: ["authors": "A"])])
+        #expect(try await store.item(id: item("p").id)?.extra == ["authors": "A"])
+    }
+}

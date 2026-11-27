@@ -64,8 +64,29 @@ public actor Store {
 
     /// Inserts new items. For an item already stored (same url, or same id) only `score`,
     /// `fetched_at` and `extra` are refreshed; `saved` and `cluster_id` are never touched.
+    ///
+    /// News can be stored by two sources under one url: the company that published the
+    /// article and a community (Hacker News) that links to it. A news item with a score is
+    /// a community post, one without is the publisher's own. Both end up in one row,
+    /// whichever arrives first and however often either is fetched again:
+    /// - `extra` is merged key by key, so the community's `hn_*` keys stay when the company
+    ///   is fetched again and the other way round;
+    /// - a missing score does not erase a stored one;
+    /// - the publisher's source, title, summary and date replace a community post's.
+    /// Papers and repositories keep the plain refresh: their `extra` is replaced.
     public func upsert(_ items: [Item]) throws {
-        let refresh = "DO UPDATE SET score = excluded.score, fetched_at = excluded.fetched_at, extra = excluded.extra"
+        let news = "items.kind = 'news'"
+        let publisherTakesOver = "\(news) AND items.score IS NOT NULL AND excluded.score IS NULL"
+        let owned = { (column: String) in
+            "\(column) = CASE WHEN \(publisherTakesOver) THEN excluded.\(column) ELSE items.\(column) END"
+        }
+        let refresh = """
+            DO UPDATE SET
+                fetched_at = excluded.fetched_at,
+                score = CASE WHEN \(news) THEN COALESCE(excluded.score, items.score) ELSE excluded.score END,
+                extra = CASE WHEN \(news) THEN json_patch(items.extra, excluded.extra) ELSE excluded.extra END,
+                \(["source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
+            """
         let sql = """
             INSERT INTO items (id, kind, source, title, url, summary, published_at, score, extra, fetched_at, saved, cluster_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -159,9 +180,12 @@ public actor Store {
         )
     }
 
-    /// News view: all news of one period, newest first. News has no score, so a period is
-    /// only a time filter and there is no cap. Every period starts at midnight UTC (daily:
-    /// of the day 24 hours ago) because some sources give dates at day precision.
+    /// News view: all news of one period, newest first, without a cap. A period is only a
+    /// time filter: company posts have no score, and the thresholds in the community
+    /// adapters are what keep weak posts out. Items carry `score` and `extra` (`hn_url`,
+    /// `hn_points`, `hn_comments`) for the interface to show. Every period starts at
+    /// midnight UTC (daily: of the day 24 hours ago) because some sources give dates at
+    /// day precision.
     public func news(period: Period, now: Date = Date()) throws -> [Item] {
         try items(
             "WHERE kind = 'news' AND published_at >= ? ORDER BY published_at DESC",

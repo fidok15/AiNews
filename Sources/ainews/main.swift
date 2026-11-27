@@ -30,6 +30,10 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
         print("\(item.id)  \(item.publishedAt.formatted(day))  \(item.source)\(score)\(gained)\(saved)\(similar)")
         print("    \(item.title)")
         print("    \(item.url)")
+        // The discussion behind the points, also on a company post that Hacker News links to.
+        if let discussion = item.extra["hn_url"], discussion != item.url {
+            print("    Hacker News \(item.extra["hn_points"] ?? "?")▲ \(item.extra["hn_comments"] ?? "?") comments: \(discussion)")
+        }
     }
 }
 
