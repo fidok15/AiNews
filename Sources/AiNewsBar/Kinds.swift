@@ -44,23 +44,3 @@ extension Kind {
         }
     }
 }
-
-/// Topic labels of a paper: `extra["topics"]`, a comma-separated list of stable keys, at
-/// most three shown.
-enum Topics {
-    static func keys(_ item: Item) -> [String] {
-        Array((item.extra["topics"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.prefix(3))
-    }
-
-    /// STAND-IN: the core is getting a public function that turns a topic key into its
-    /// display name. Until it is on main this is the one place that knows the names, and
-    /// the demo data is the only thing that writes `extra["topics"]`. Replace the body
-    /// with a call to the core's function and delete the table.
-    static func name(_ key: String) -> String {
-        let names = [
-            "llm": "LLM", "vision": "Vision", "audio": "Audio and speech", "robotics": "Robotics",
-            "efficiency": "Edge and efficiency",
-        ]
-        return names[key] ?? key.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-}

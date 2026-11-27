@@ -241,9 +241,9 @@ struct ItemList: View {
                         // The filter says what it is and how to leave it.
                         HStack(spacing: 6) {
                             Text("Only papers on")
-                            Chip(tint: Tint.topic(topic)) { Text(Topics.name(topic)) }
+                            Chip(tint: Tint.topic(topic.rawValue)) { Text(topic.name) }
                             Spacer()
-                            Button("Show all papers", systemImage: "xmark") { model.filter(topic: nil) }
+                            Button("Show all papers", systemImage: "xmark") { Task { await model.filter(topic: nil) } }
                                 .buttonBorderShape(.capsule)
                                 .controlSize(.small)
                         }
@@ -369,7 +369,7 @@ struct Row: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 meta.font(Face.meta).foregroundStyle(.secondary).lineLimit(1)
-                if item.kind == .paper, !Topics.keys(item).isEmpty { topics }
+                if item.kind == .paper, !item.topics.isEmpty { topics }
                 if !item.isCommunity, let carrier = ([item] + entry.others).first(where: { $0.discussionURL != nil }) {
                     DiscussionLine(item: carrier)
                 }
@@ -510,17 +510,19 @@ struct Row: View {
         }
     }
 
-    /// A paper's topic labels, on their own line so three of them fit. In Papers a label
-    /// filters the list to its topic.
+    /// A paper's topic labels, on their own line so three of the longest fit. In Papers a
+    /// label filters the list to its topic. A paper without labels has no such line.
     private var topics: some View {
         HStack(spacing: 5) {
-            ForEach(Topics.keys(item), id: \.self) { key in
-                let name = Topics.name(key)
-                Button { model.filter(topic: key) } label: { Chip(tint: Tint.topic(key)) { Text(name) } }
-                    .buttonStyle(Press())
-                    .disabled(model.tab != .papers)
-                    .help(model.topic == key ? "Show all papers" : "Show only papers on \(name)")
-                    .accessibilityLabel(model.topic == key ? "Show all papers" : "Show only papers on \(name)")
+            ForEach(item.topics, id: \.self) { topic in
+                let hint = model.topic == topic ? "Show all papers" : "Show only papers on \(topic.name)"
+                Button { Task { await model.filter(topic: topic) } } label: {
+                    Chip(tint: Tint.topic(topic.rawValue)) { Text(topic.name) }
+                }
+                .buttonStyle(Press())
+                .disabled(model.tab != .papers)
+                .help(hint)
+                .accessibilityLabel(hint)
             }
         }
     }

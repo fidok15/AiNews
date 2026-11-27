@@ -61,8 +61,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
 
-    /// Papers shows only this topic while it is set.
-    @Published private(set) var topic: String?
+    /// Papers shows only this topic while it is set: the top of each period within it.
+    @Published private(set) var topic: Topic?
     @Published var cursorID: String?
     /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
@@ -71,7 +71,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var developed = false
     @Published var errorText: String?
-    @Published private(set) var pinPulse = 0
     @Published private(set) var isOpen = false
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
@@ -121,7 +120,7 @@ final class AppModel: ObservableObject {
             let all = try await store.items(since: Constants.windowStart(now: now))
             var papers: [Period: [Item]] = [:], repos: [Period: [Item]] = [:], news: [Period: [Item]] = [:]
             for period in Period.allCases {
-                papers[period] = try await store.papers(period: period, now: now)
+                papers[period] = try await store.papers(period: period, topic: topic, now: now)
                 repos[period] = try await store.repos(period: period, now: now)
                 news[period] = try await store.news(period: period, now: now)
             }
@@ -185,7 +184,7 @@ final class AppModel: ObservableObject {
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
         switch tab {
-        case .papers: (papers[period] ?? []).filter { topic == nil || Topics.keys($0).contains(topic ?? "") }
+        case .papers: papers[period] ?? []
         case .github: repos[period] ?? []
         case .news, .saved: []
         }
@@ -241,9 +240,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Filters Papers to a topic; the same topic again, or nil, clears the filter.
-    func filter(topic key: String?) {
+    func filter(topic key: Topic?) async {
         cursorID = nil
-        withAnimation(Motion.period) { topic = key == topic ? nil : key }
+        topic = key == topic ? nil : key
+        await reload()
     }
 
     /// Unfolds a row in place, or folds it back.
@@ -349,7 +349,6 @@ final class AppModel: ObservableObject {
             if pin {
                 savedIDs.insert(item.id)
                 saved = (saved + [item]).sorted { $0.publishedAt > $1.publishedAt }
-                pinPulse += 1
             } else {
                 savedIDs.remove(item.id)
                 saved.removeAll { $0.id == item.id }
@@ -383,7 +382,7 @@ final class AppModel: ObservableObject {
             if !expanded.isEmpty {
                 withAnimation(Motion.unfold) { expanded = [] }
             } else if tab == .papers, topic != nil {
-                filter(topic: nil)
+                Task { await filter(topic: nil) }
             } else {
                 // Nothing to fold back: the popover takes escape and closes.
                 return false
@@ -412,11 +411,9 @@ final class AppModel: ObservableObject {
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(
-        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = [],
-        topic: String? = nil
+        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = []
     ) {
         self.tab = tab
-        self.topic = topic
         self.period = period
         cursorID = cursor
         self.expanded = expanded

@@ -22,17 +22,16 @@ import Testing
     await model.start()
     model.select(Tab.papers)
     let all = model.entries
-    // Every demo paper carries one to three topics, each with a display name.
-    #expect(all.allSatisfy { (1...3).contains(Topics.keys($0.item).count) })
-    #expect(Topics.name("efficiency") == "Edge and efficiency")
-    let topic = try #require(all.compactMap { Topics.keys($0.item).first }.first { key in all.contains { !Topics.keys($0.item).contains(key) } })
-    model.filter(topic: topic)
-    #expect(!model.entries.isEmpty && model.entries.count < all.count)
-    #expect(model.entries.allSatisfy { Topics.keys($0.item).contains(topic) })
+    #expect(all.allSatisfy { $0.item.topics.count <= Topic.maximumLabels })
+    let topic = try #require(all.flatMap(\.item.topics).first { topic in all.contains { !$0.item.topics.contains(topic) } })
+    // The filtered list is the store's top of the period within the topic, ranked from 1.
+    await model.filter(topic: topic)
+    #expect(!model.entries.isEmpty && model.entries.allSatisfy { $0.item.topics.contains(topic) })
     #expect(model.entries.map(\.rank) == Array(1...model.entries.count))
+    #expect(model.entries.map(\.id) == (try await model.store?.papers(period: .weekly, topic: topic).map(\.id)))
     // The same topic again clears the filter.
-    model.filter(topic: topic)
-    #expect(model.entries.count == all.count)
+    await model.filter(topic: topic)
+    #expect(model.entries.map(\.id) == all.map(\.id))
 }
 
 @MainActor @Test func agesAreShort() {

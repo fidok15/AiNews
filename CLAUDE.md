@@ -389,12 +389,11 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
   carries its points and comments in the facts line instead.
 - Papers: the rank in the period at the left, the upvotes in a chip, then
   first author "and N others", age, GitHub stars. Under that, on a line of
-  their own, up to three topic chips (`extra["topics"]`, comma-separated
-  keys). Clicking one filters Papers to that topic; a line at the top of the
-  list then says "Only papers on" with the chip and a "Show all papers"
-  button, and escape or the chip again clears it. `Topics.name` in
-  `Kinds.swift` is a marked stand-in for the core's function that names a
-  key, and until the core writes topics only the demo data does.
+  their own, the paper's topic chips (`Item.topics`, at most three; a paper
+  without labels has no such line). Clicking one filters Papers to that
+  topic through `Store.papers(period:topic:)`; a line at the top of the list
+  then says "Only papers on" with the chip and a "Show all papers" button,
+  and escape or the chip again clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
   in the period, total stars.
 - Saved: all kinds, each with its tab's symbol where the rank would be.
@@ -419,7 +418,7 @@ opening the popover plays one staggered entrance (`Entrance`).
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
 (state, store and refresh wiring, source status, pinning, topic filter,
-keyboard), `Kinds.swift` (kinds, `Topics`), `DemoData.swift`,
+keyboard), `Kinds.swift`, `DemoData.swift`,
 `Snapshot.swift`, `App.swift` (status item, popover, `--inspect`).
 
 Rules:
