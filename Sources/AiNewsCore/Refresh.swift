@@ -14,10 +14,15 @@ public struct RefreshSummary: Sendable, Equatable {
     public var sources: [SourceResult]
     /// Unsaved items deleted because they fell out of the window.
     public var removed: Int
+    /// Why arXiv's categories could not be fetched for some papers; nil when they were, or
+    /// when no paper needed them. Those papers are labelled from their text and asked for
+    /// again on the next refresh.
+    public var categoriesError: String? = nil
 }
 
 public enum Refresh {
-    /// Fetches every adapter concurrently, stores what they return, cleans up, reclusters.
+    /// Fetches every adapter concurrently, stores what they return, cleans up, labels the
+    /// papers, reclusters.
     ///
     /// A source that fails is recorded in the summary and skipped: the other sources are
     /// unaffected and its `source_state` row is left as it was. Only a store failure during
@@ -53,12 +58,37 @@ public enum Refresh {
         }
 
         let removed = try await store.cleanup(now: now)
+        let categoriesError = try await labelPapers(store: store, http: http)
         let items = try await store.items(since: since)
         let clusters = Dedupe.cluster(items)
         for item in items where item.clusterID != clusters[item.id] {
             try await store.setClusterID(clusters[item.id], id: item.id)
         }
-        return RefreshSummary(sources: sources, removed: removed)
+        return RefreshSummary(sources: sources, removed: removed, categoriesError: categoriesError)
+    }
+
+    /// Gives every stored paper its `topics` (`Topic.label`), after fetching arXiv's
+    /// categories for the papers that have none yet: once per paper, newest first.
+    ///
+    /// It runs over all stored papers on every refresh instead of in the adapter, so
+    /// papers stored before labels existed get them without a refetch, and a changed
+    /// vocabulary relabels everything. Returns why the category fetch failed, if it did;
+    /// that never fails the refresh, the papers are labelled from their text alone.
+    private static func labelPapers(store: Store, http: HTTPClient) async throws -> String? {
+        let papers = try await store.items(since: .distantPast).filter { $0.kind == .paper }
+        let unknown = papers.filter { $0.extra["arxiv_categories"] == nil }.compactMap { $0.extra["arxiv_id"] }
+        let (found, error) = unknown.isEmpty ? ([:], nil) : await ArxivCategories.fetch(ids: unknown, http: http)
+        for paper in papers {
+            var labelled = paper
+            if let categories = paper.extra["arxiv_id"].flatMap({ found[$0] }) {
+                labelled.extra["arxiv_categories"] = categories
+            }
+            labelled.extra["topics"] = Topic
+                .label(title: paper.title, summary: paper.summary, categories: labelled.arxivCategories)
+                .map(\.rawValue).joined(separator: ",")
+            if labelled.extra != paper.extra { try await store.setExtra(labelled.extra, id: paper.id) }
+        }
+        return error
     }
 
     /// True when the oldest `lastFetch` among the sources is at least `minimumAge` old, or

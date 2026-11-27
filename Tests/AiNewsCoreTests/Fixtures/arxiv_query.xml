@@ -1,0 +1,453 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/0kARC0MWcOjpYXrZt8S0pT/LEiw</id>
+  <title>arXiv Query: search_query=&amp;id_list=2611.34575,2611.33144,2611.34923,2611.99999&amp;start=0&amp;max_results=10</title>
+  <updated>2026-11-27T15:55:08Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=10&amp;id_list=2611.34575,2611.33144,2611.34923,2611.99999" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>10</opensearch:itemsPerPage>
+  <opensearch:totalResults>3</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2611.33144v1</id>
+    <title>PyRUA-Dex: Learning Programmatic Policies for Dexterous Bimanual Manipulation with Coding Agents</title>
+    <updated>2026-11-24T18:56:44Z</updated>
+    <link href="https://arxiv.org/abs/2611.33144v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.33144v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Learning for dexterous manipulation is limited by the scarcity of high-quality demonstrations: retargeting from human video is imprecise, teleoperation gives no force feedback to the operator, and exoskeleton-based collection is hard to scale up. We present PyRUA-Dex, a framework that enables coding agents to develop dexterous manipulation through programmatic policy, without the need of demonstrations. The programmatic policy is developed in two stages: during exploration, multiple agents explore in parallel for task skills and ways to compose them, and a distilling agent condenses the successful attempts into a task library and one program. During refinement, this program is improved through randomized layouts for enhanced robustness and execution efficiency. In simulated environments, PyRUA-Dex achieves SOTA on Bench2Dex with a score of 72.9 and reaches 81.0% success on DexJoCo under full randomization, ahead of every trained policy on both benchmarks. In real world experiments on a bimanual platform with two 22-DoF hands, PyRUA-Dex learns to play piano, write calligraphy, and other tasks efficiently: learning a new piece from sheet music takes as little as 30 minutes. These results suggest that PyRUA-Dex is an effective framework for developing dexterous manipulation policies with coding agents in the absence of high quality dexterous manipulation demonstrations.</summary>
+    <category term="cs.RO" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-24T18:56:44Z</published>
+    <arxiv:comment>23 pages, 9 figures, 7 tables. Project page: https://vme0522.github.io/PyRUA-Dex/</arxiv:comment>
+    <arxiv:primary_category term="cs.RO"/>
+    <author>
+      <name>Feixiang Ruan</name>
+    </author>
+    <author>
+      <name>Guodong Lv</name>
+    </author>
+    <author>
+      <name>Kewei Zhang</name>
+    </author>
+    <author>
+      <name>Wenbo Huang</name>
+    </author>
+    <author>
+      <name>Yintianrun Zhang</name>
+    </author>
+    <author>
+      <name>Qiang Wang</name>
+    </author>
+    <author>
+      <name>Ruiyang Si</name>
+    </author>
+    <author>
+      <name>Shunyu Yang</name>
+    </author>
+    <author>
+      <name>Shulong Jiang</name>
+    </author>
+    <author>
+      <name>Weicheng Duan</name>
+    </author>
+    <author>
+      <name>Rui Ni</name>
+    </author>
+    <author>
+      <name>Jianxin Bi</name>
+    </author>
+    <author>
+      <name>Lekai Wang</name>
+    </author>
+    <author>
+      <name>Yuze Fan</name>
+    </author>
+    <author>
+      <name>Haobo Li</name>
+    </author>
+    <author>
+      <name>Zeliang Fu</name>
+    </author>
+    <author>
+      <name>Jiankun Zhang</name>
+    </author>
+    <author>
+      <name>Duomin Wang</name>
+    </author>
+    <author>
+      <name>Enze Xie</name>
+    </author>
+    <author>
+      <name>Daquan Zhou</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.34575v1</id>
+    <title>Sage-Med: Scaling Medical Multimodal Intelligence</title>
+    <updated>2026-11-25T15:39:45Z</updated>
+    <link href="https://arxiv.org/abs/2611.34575v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.34575v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Establishing effective scaling laws for medical multimodal large language models (MLLMs) remains a persistent and fundamental challenge. Our systematic evaluation shows that existing medical MLLMs tend to underperform frontier general-purpose MLLMs across a range of medical tasks, while scaling model size primarily improves text capabilities rather than multimodal perception, and enabling reasoning modes fails to close this visual gap. To investigate how medical multimodal intelligence scales in practice, we introduce Sage-Med-Preview, a 35B-parameter medical multimodal model with 3B activated parameters, built by combining stage-specific curation over 322.7 million candidate records with a progressive training curriculum spanning medical pretraining, staged supervised fine-tuning, and adaptive reinforcement learning. Across this curriculum, progressive supervised refinement and adaptive reinforcement learning yield consistent stage-wise gains, substantially advancing both specialized visual understanding and medical language capabilities. Evaluated against 77 competing models across 238 clinical tasks spanning 61 public and 13 private multi-center benchmarks in more than 40 modalities, Sage-Med-Preview achieves an average score of 58.26% on the 31 public multimodal benchmarks. It outperforms the state-of-the-art open-source medical model Hulu-Med-235B-A22B at 50.99% and the general scientific model Intern-S2-Preview at 52.24%, and approaches the advanced proprietary model GPT-6.2-Sol across multiple tasks such as comprehensive multimodal understanding, report generation, and visual grounding. Although substantial challenges remain in complex medical reasoning and multi-step clinical workflows, this report provides empirical evidence, actionable data and training recipes, and a rigorous benchmark toward scalable clinical multimodal intelligence.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-25T15:39:45Z</published>
+    <arxiv:comment>101 pages</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Sage-Med Team</name>
+    </author>
+    <author>
+      <name> :</name>
+    </author>
+    <author>
+      <name>Ming Hu</name>
+    </author>
+    <author>
+      <name>Cheng Tang</name>
+    </author>
+    <author>
+      <name>Wei Li</name>
+    </author>
+    <author>
+      <name>Rongbin Li</name>
+    </author>
+    <author>
+      <name>Feilong Tang</name>
+    </author>
+    <author>
+      <name>Junru Hu</name>
+    </author>
+    <author>
+      <name>Hongze Zhu</name>
+    </author>
+    <author>
+      <name>Qiujuan Yan</name>
+    </author>
+    <author>
+      <name>Huanze Tang</name>
+    </author>
+    <author>
+      <name>Shaocong Wei</name>
+    </author>
+    <author>
+      <name>Siyuan Yan</name>
+    </author>
+    <author>
+      <name>Min Cen</name>
+    </author>
+    <author>
+      <name>Zhongxing Xu</name>
+    </author>
+    <author>
+      <name>Zhonghua Wang</name>
+    </author>
+    <author>
+      <name>Lie Ju</name>
+    </author>
+    <author>
+      <name>Zhen Yu</name>
+    </author>
+    <author>
+      <name>Wenjie Li</name>
+    </author>
+    <author>
+      <name>Shiyan Su</name>
+    </author>
+    <author>
+      <name>Jing Hao</name>
+    </author>
+    <author>
+      <name>Jingyong Liang</name>
+    </author>
+    <author>
+      <name>Diping Song</name>
+    </author>
+    <author>
+      <name>Fang Yan</name>
+    </author>
+    <author>
+      <name>Chenglong Ma</name>
+    </author>
+    <author>
+      <name>Junzhi Ning</name>
+    </author>
+    <author>
+      <name>Haochen Xue</name>
+    </author>
+    <author>
+      <name>Zanting Ye</name>
+    </author>
+    <author>
+      <name>Chenrun Wang</name>
+    </author>
+    <author>
+      <name>Jinjie Wei</name>
+    </author>
+    <author>
+      <name>Yi Xin</name>
+    </author>
+    <author>
+      <name>Jianghan Shen</name>
+    </author>
+    <author>
+      <name>Siqi Luo</name>
+    </author>
+    <author>
+      <name>Jiyao Liu</name>
+    </author>
+    <author>
+      <name>Huidong Xie</name>
+    </author>
+    <author>
+      <name>Jun Zhao</name>
+    </author>
+    <author>
+      <name>Rulin Zhou</name>
+    </author>
+    <author>
+      <name>Longquan Jiang</name>
+    </author>
+    <author>
+      <name>Ziyan Huang</name>
+    </author>
+    <author>
+      <name>Ying Chen</name>
+    </author>
+    <author>
+      <name>Hanxiao Zhang</name>
+    </author>
+    <author>
+      <name>Junyang Wu</name>
+    </author>
+    <author>
+      <name>Mouxiao Bian</name>
+    </author>
+    <author>
+      <name>Jiashi Lin</name>
+    </author>
+    <author>
+      <name>Chenyu Wang</name>
+    </author>
+    <author>
+      <name>Qi Qin</name>
+    </author>
+    <author>
+      <name>Jie Huang</name>
+    </author>
+    <author>
+      <name>Yiling Zhou</name>
+    </author>
+    <author>
+      <name>Jiawei Chen</name>
+    </author>
+    <author>
+      <name>Kefan Wang</name>
+    </author>
+    <author>
+      <name>Jingjing Hua</name>
+    </author>
+    <author>
+      <name>Yaoyu Liu</name>
+    </author>
+    <author>
+      <name>Huihui Xu</name>
+    </author>
+    <author>
+      <name>Tianbin Li</name>
+    </author>
+    <author>
+      <name>Jin Ye</name>
+    </author>
+    <author>
+      <name>Ziyang Chen</name>
+    </author>
+    <author>
+      <name>Shujian Gao</name>
+    </author>
+    <author>
+      <name>Zilin Lu</name>
+    </author>
+    <author>
+      <name>Jiangtao Yan</name>
+    </author>
+    <author>
+      <name>Changkai Ji</name>
+    </author>
+    <author>
+      <name>Wenhao Tang</name>
+    </author>
+    <author>
+      <name>Xinyi Zeng</name>
+    </author>
+    <author>
+      <name>Yuxing Chen</name>
+    </author>
+    <author>
+      <name>Hongwei Yang</name>
+    </author>
+    <author>
+      <name>Rongzhao Zhang</name>
+    </author>
+    <author>
+      <name>Jinru Ding</name>
+    </author>
+    <author>
+      <name>Yingcheng Wu</name>
+    </author>
+    <author>
+      <name>Zhenfei Yin</name>
+    </author>
+    <author>
+      <name>Jinzhe Li</name>
+    </author>
+    <author>
+      <name>Lu Lu</name>
+    </author>
+    <author>
+      <name>Yun Zhong</name>
+    </author>
+    <author>
+      <name>Zhishan Lin</name>
+    </author>
+    <author>
+      <name>Bingli Wang</name>
+    </author>
+    <author>
+      <name>Xiaohan Ren</name>
+    </author>
+    <author>
+      <name>Jianmin Qian</name>
+    </author>
+    <author>
+      <name>Penghao Zhao</name>
+    </author>
+    <author>
+      <name>Zhongbo Tian</name>
+    </author>
+    <author>
+      <name>Zhenbang Zhou</name>
+    </author>
+    <author>
+      <name>Peiling Dai</name>
+    </author>
+    <author>
+      <name>Mengjing Zhao</name>
+    </author>
+    <author>
+      <name>Jingyu Zheng</name>
+    </author>
+    <author>
+      <name>Pinan Liu</name>
+    </author>
+    <author>
+      <name>Shiwei Li</name>
+    </author>
+    <author>
+      <name>Victoria Mar</name>
+    </author>
+    <author>
+      <name>Cristina Vico-Alonso</name>
+    </author>
+    <author>
+      <name>Qiang Wu</name>
+    </author>
+    <author>
+      <name>Xianming Liu</name>
+    </author>
+    <author>
+      <name>Lingtong Huang</name>
+    </author>
+    <author>
+      <name>Dili Song</name>
+    </author>
+    <author>
+      <name>Minghui Zhang</name>
+    </author>
+    <author>
+      <name>Wenlong Zhang</name>
+    </author>
+    <author>
+      <name>Qipeng Guo</name>
+    </author>
+    <author>
+      <name>Yuqiang Li</name>
+    </author>
+    <author>
+      <name>Nanqing Dong</name>
+    </author>
+    <author>
+      <name>Yun Gu</name>
+    </author>
+    <author>
+      <name>Qi Duan</name>
+    </author>
+    <author>
+      <name>Hongliang Ren</name>
+    </author>
+    <author>
+      <name>Hongming Shan</name>
+    </author>
+    <author>
+      <name>Yin Xie</name>
+    </author>
+    <author>
+      <name>Xiang An</name>
+    </author>
+    <author>
+      <name>Benyou Wang</name>
+    </author>
+    <author>
+      <name>Yueming Su</name>
+    </author>
+    <author>
+      <name>Yefeng Zheng</name>
+    </author>
+    <author>
+      <name>Zongyuan Ge</name>
+    </author>
+    <author>
+      <name>Chun-Mei Feng</name>
+    </author>
+    <author>
+      <name>Jie Xu</name>
+    </author>
+    <author>
+      <name>Yu Qiao</name>
+    </author>
+    <author>
+      <name>Junjun He</name>
+    </author>
+    <author>
+      <name>Yirong Chen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2611.34923v1</id>
+    <title>Mixture-of-Loops Transformer</title>
+    <updated>2026-11-25T18:58:53Z</updated>
+    <link href="https://arxiv.org/abs/2611.34923v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2611.34923v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Looped Transformers boost expressivity by reusing shared layers across loops, yet at the cost of efficiency. Pushing their expressivity-efficiency frontier requires rethinking the core mechanism connecting adjacent loops: What should be passed as a Transformer loops? We introduce Mixture-of-Loops Transformer (MoLT), whose Mixture-of-Loops Attention (MoLA) uses keys and values (KV) as memory for selective reuse across depths and loops. Under loop residual, MoLT-R retains the residual stream and reads local KV across loops for expressivity. Under loop KV, MoLT-KV instead restarts from embeddings and reads current-loop local KV with preceding-loop memory KV at earlier positions for efficiency. MoLT-KV eliminates same-position cross-loop dependence and, paired with loop forcing for parallel training, unlocks single-traversal Mixture-of-Loops (MoL) decoding beyond the training loop horizon. To balance efficiency and quality, we introduce U-shaped MoLT (U-MoLT), which separates memory construction from prediction readout and skips unused decoder traversals without changing predictions. In 400B-token pretraining, U-MoLT outperforms OLMo3 across 700M/1.5B dense and 3B MoE models, achieving 1.7x validation cross-entropy (CE) token efficiency at 700M while improving 3B MoE 10-domain perplexity by 0.75 and 10-task accuracy by 2.1 percentage points. In 100B-token continued pretraining of Qwen3.5-0.8B-Base, our U-MoLT adaptation lowers CE on all 11 domains over the matched baseline with 1.4x mean token efficiency. At inference, U-MoLT with MoL-Hybrid-2 matches non-looped OLMo3 latency at 996.6 vs. 1,000.6 ms on S-size (~113M) models. Code is available at https://github.com/hustvl/MoLT</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-11-25T18:58:53Z</published>
+    <arxiv:comment>Code is available at https://github.com/hustvl/MoLT</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Lianghui Zhu</name>
+    </author>
+    <author>
+      <name>Shijie Wang</name>
+    </author>
+    <author>
+      <name>Xinggang Wang</name>
+    </author>
+    <author>
+      <name>Jinze Bai</name>
+    </author>
+    <author>
+      <name>Bo Wang</name>
+    </author>
+    <author>
+      <name>Xiang Bai</name>
+    </author>
+  </entry>
+</feed>

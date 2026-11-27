@@ -21,6 +21,7 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
   - `ainews` (executable): thin CLI over the core, used to exercise it before
     the UI exists (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
+    `ainews list papers [period] [label]` (a label key such as `audio`),
     `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
@@ -73,6 +74,39 @@ A Hacker News story is `kind = .news` with `score` = points and in `extra`:
 `hn_url` (the discussion), `hn_points`, `hn_comments`, `hn_author`. The keys
 carry the community's prefix so they can sit on a row that a company source
 owns (Dedupe rule 1) and a second community could add its own next to them.
+
+A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
+most 3 keys of `Topic` separated by commas, most specific first, or an empty
+string when nothing is clear. `Topic(rawValue:)?.name` is the display name and
+`Item.topics` reads the list. The vocabulary is fixed, 18 labels, in
+`Sources/AiNewsCore/Topics.swift`:
+
+| Key | Name | Key | Name |
+|---|---|---|---|
+| `audio` | Audio | `retrieval` | Retrieval |
+| `robotics` | Robotics | `rl` | RL |
+| `3d` | 3D | `efficiency` | Edge & efficiency |
+| `world` | World models | `training` | Training |
+| `generation` | Image & video gen | `eval` | Benchmarks |
+| `multimodal` | Multimodal | `safety` | Safety & interp |
+| `vision` | Vision | `science` | Science & math |
+| `code` | Code | `architecture` | Architecture |
+| `agents` | Agents | `llm` | LLM |
+
+`Topic.label(title:summary:categories:)` is a pure function: keyword and phrase
+counting over the title and abstract, plus the paper's arXiv categories
+(`extra["arxiv_categories"]`, separated by spaces, primary first; a primary
+`cs.RO`, `cs.CV`, `cs.SD`, `eess.AS`, `cs.IR`, `cs.SE` or `cs.CR` is enough for
+its label). It is a heuristic with a known ceiling, written at the function; an
+unlabelled paper is preferred to a wrong label. Hugging Face's own
+`ai_keywords` are not used: free text, and missing on about a quarter of
+papers, mostly the newest.
+
+The adapter does not label. The refresh does, after cleanup, over every stored
+paper (`Refresh.labelPapers`): it fetches the arXiv categories of the papers
+that have none, then writes `topics` where they differ from what the function
+gives. So papers stored before labels existed get them without a refetch, and a
+changed vocabulary relabels everything on the next refresh.
 
 Every source is an adapter behind one protocol. Adding a company means adding
 one adapter and registering it; nothing else changes.
@@ -131,7 +165,9 @@ repositories, see "Trending is a snapshot" below.
    store the same url (Dedupe rule 1): `extra` is merged key by key
    (`json_patch`), a missing score does not erase a stored one, and the
    publisher's source, title, summary and date replace a community post's.
-   Papers and repositories keep the plain replace.
+   Papers and repositories keep the plain replace, except that a paper keeps
+   `arxiv_categories` and `topics`, which the refresh owns and the adapter
+   does not return.
 3. **Cleanup spares saved items.**
    `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
@@ -162,6 +198,7 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   by score. There is no upvote threshold. `published_at` is the day the paper
   was featured. Daily is the most recent featured day that has any papers,
   not the last 24 hours (a weekend or an early morning UTC has none).
+  `Store.papers(period:topic:)` is the same list within one label.
 - News: `Store.news(period:)`, all `kind='news'` of the period, newest first.
   A period is only a time filter and there is no cap: company posts have no
   score, and the points threshold in the Hacker News adapter is what keeps
@@ -194,6 +231,7 @@ constants in one place (`Constants`).
 | GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
 | Hacker News | JSON `hn.algolia.com/api/v1/search_by_date` | official Algolia API; stories of all of tech, so the search is the AI filter: one OR query (`optionalWords`) over the terms in `HackerNewsAdapter.terms`, title only, whole words (`queryType=prefixNone`), no typo tolerance, `points>=200`; the adapter repeats the title check; about 160 stories per 30 days, roughly 40% of them opinion and Show HN rather than news; no validators |
 | Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
+| arXiv categories | Atom `export.arxiv.org/api/query?id_list=...&max_results=N` | not a source of items: categories for stored papers, once per paper (`ArxivCategories`); 200 ids per request, 3 s between requests and one at a time (arXiv's API terms: one request every three seconds, a single connection); 5 requests on the first run, afterwards 1 on a refresh that brought new papers and 0 otherwise; an id arXiv has no entry for is stored as empty and not asked again; a failure is reported in `RefreshSummary.categoriesError`, never fails the refresh, and is retried on the next one |
 
 Prefer the most stable method available: JSON API, then RSS, then sitemap,
 then HTML. No headless browser.
