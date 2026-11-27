@@ -40,9 +40,10 @@ public enum Dedupe {
     /// `Constants.clusterMaxDaySpan` days of each other and their titles reach
     /// `Constants.clusterSimilarityThreshold`. Matches are transitive. The cluster id is the
     /// id of the lead, the earliest published member (ties: smaller id), so it does not
-    /// change while the lead stays the same.
+    /// change while the lead stays the same. Repositories never take part: "owner/name"
+    /// titles say nothing about two repositories being the same thing.
     public static func cluster(_ items: [Item]) -> [String: String] {
-        let sorted = items.sorted { ($0.publishedAt, $0.id) < ($1.publishedAt, $1.id) }
+        let sorted = items.filter { $0.kind != .repo }.sorted { ($0.publishedAt, $0.id) < ($1.publishedAt, $1.id) }
         let titles = sorted.map { tokens($0.title) }
         let span = TimeInterval(Constants.clusterMaxDaySpan) * 86_400
 

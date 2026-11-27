@@ -4,17 +4,18 @@ import Foundation
 public enum Kind: String, Sendable, Codable {
     case paper
     case news
+    case repo
 }
 
 public struct Item: Sendable, Codable, Equatable {
     public var id: String            // stable hash of canonicalKey
-    public var kind: Kind            // .paper | .news
+    public var kind: Kind            // .paper | .news | .repo
     public var source: String        // "hf_papers", "openai", "anthropic", ...
     public var title: String
     public var url: String           // canonical URL
     public var summary: String?      // abstract or feed description
     public var publishedAt: Date
-    public var score: Int?           // HF upvotes; nil for news
+    public var score: Int?           // HF upvotes, GitHub stars; nil for news
     public var extra: [String: String] // arxiv_id, github_url, github_stars, authors...
     public var fetchedAt: Date
     public var saved: Bool
@@ -48,7 +49,8 @@ public struct Item: Sendable, Codable, Equatable {
         self.clusterID = clusterID
     }
 
-    /// Stable id for a canonical key (arXiv id for papers, normalised URL for news):
+    /// Stable id for a canonical key (arXiv id for papers, normalised URL for news and
+    /// repositories):
     /// the first 16 hex characters of its SHA-256.
     public static func makeID(canonicalKey: String) -> String {
         SHA256.hash(data: Data(canonicalKey.utf8))

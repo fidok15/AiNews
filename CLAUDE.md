@@ -1,7 +1,8 @@
 # AiNews
 
 macOS menu bar app that shows what is currently important in AI: breakthrough
-papers and announcements from the big AI companies. The user pins interesting
+papers and announcements from the big AI companies, plus the repositories
+trending on GitHub (all of them, not only AI). The user pins interesting
 items; everything else is a self-cleaning cache.
 
 Status: core (fetching, storage, dedupe) is being built first. The menu bar UI
@@ -18,7 +19,7 @@ and its visual design come later and are out of scope until the user says so.
   - `AiNewsCore` (library): models, store, source adapters, dedupe, refresh.
   - `ainews` (executable): thin CLI over the core, used to exercise it before
     the UI exists (`ainews refresh`,
-    `ainews list papers|news [daily|weekly|monthly]` (default weekly),
+    `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
@@ -47,19 +48,25 @@ One unified record for every source:
 ```swift
 public struct Item: Sendable, Codable, Equatable {
     public var id: String            // stable hash of canonicalKey
-    public var kind: Kind            // .paper | .news
-    public var source: String        // "hf_papers", "openai", "anthropic", ...
+    public var kind: Kind            // .paper | .news | .repo
+    public var source: String        // "hf_papers", "openai", "github_trending", ...
     public var title: String
     public var url: String           // canonical URL
-    public var summary: String?      // abstract or feed description
-    public var publishedAt: Date
-    public var score: Int?           // HF upvotes; nil for news
+    public var summary: String?      // abstract, feed or repository description
+    public var publishedAt: Date     // repositories: first seen trending
+    public var score: Int?           // HF upvotes, GitHub stars; nil for news
     public var extra: [String: String] // arxiv_id, github_url, github_stars, authors...
     public var fetchedAt: Date
     public var saved: Bool
     public var clusterID: String?    // items about the same thing share this
 }
 ```
+
+A repository (`kind = .repo`) has title `owner/name`, url
+`https://github.com/owner/name`, `score` = total stars, and in `extra`:
+`language` (when GitHub shows one), `stars_total`, `forks`, and `stars_daily` /
+`stars_weekly` / `stars_monthly`, the stars gained in that period. A period's
+key is present only while the repository is on that period's trending page.
 
 Every source is an adapter behind one protocol. Adding a company means adding
 one adapter and registering it; nothing else changes.
@@ -81,12 +88,14 @@ it was given. After a successful fetch the refresh writes the returned
 validators back with `last_fetch = now`; a source that failed keeps its old
 row. `state.lastFetch` also tells the HF adapter which days it has already
 fetched once, and the Anthropic adapter which articles it has already opened.
+GitHub trending has three pages but one `etag` field: it stores the three
+ETags joined with a space, in daily, weekly, monthly order.
 
 Adapters are registered in one place: `Adapters.all` in
 `Sources/AiNewsCore/SourceAdapter.swift`.
 
 `Item.makeID(canonicalKey:)` derives `id`: the first 16 hex characters of the
-SHA-256 of the canonical key.
+SHA-256 of the canonical key (a repository's key is its url).
 
 `HTTPClient` is a protocol so adapters are tested against fixture data, never
 the live network.
@@ -100,7 +109,8 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   either is handled the same way (rule 2).
 - `source_state(source, etag, last_modified, last_fetch)`: for conditional GET.
 
-Rules, all three are required:
+Rules, all three are required. Rules 1 and 3 read differently for
+repositories, see "Trending is a snapshot" below.
 
 1. **Window in the adapter.** Adapters drop items older than the 30 day window
    before anything is stored. Cleanup only removes what fell out of the
@@ -115,9 +125,27 @@ Rules, all three are required:
    `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
 
-Views. Papers and News are each split by `Period` (daily, weekly, monthly),
-by `published_at`; an item can be in more than one period. Weekly is the last
-7 days and monthly the last 30, both starting at midnight UTC.
+Trending is a snapshot, not an archive, so for `kind = 'repo'` the window is
+the current snapshot instead of 30 days:
+
+- A fetch returns the whole snapshot (all three pages) or, when all three
+  answer `304`, nothing. Every item of one fetch has the same `fetched_at`,
+  so the repositories with the newest `fetched_at` are exactly what the
+  pages showed when they last changed. A `304` writes no rows and the newest
+  ones stay current.
+- The upsert (rule 2, unchanged) replaces `extra`, which drops the
+  `stars_<period>` key of a period whose page the repository left.
+- Cleanup deletes an unsaved repository as soon as a newer snapshot does not
+  contain it (`fetched_at < MAX(fetched_at)` over repositories), and never by
+  `published_at`: a repository can trend for longer than 30 days. It comes
+  back if it trends again, which is correct for a snapshot.
+- A saved repository that left trending keeps its row and its last numbers,
+  shows in Saved only, and is listed again if it returns.
+
+Views. Papers, News and Repos are each split by `Period` (daily, weekly,
+monthly); an item can be in more than one period. Papers and News go by
+`published_at`, where weekly is the last 7 days and monthly the last 30, both
+starting at midnight UTC; Repos go by GitHub's own three trending pages.
 
 - Papers: `Store.papers(period:)`, the 10 most upvoted papers of the period,
   by score. There is no upvote threshold. `published_at` is the day the paper
@@ -128,9 +156,14 @@ by `published_at`; an item can be in more than one period. Weekly is the last
   is no cap. Daily starts at midnight UTC of the day that 24 hours ago falls
   in, because some sources give dates at day precision. Old saved news is in
   Saved only.
+- Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
+  that gained the most stars in the period (`stars_<period>`), not the 10
+  with the most stars in total. GitHub decides what is on a page (15 to 25
+  repositories, in its own order); the view only re-ranks and caps them. A
+  snapshot older than the 30 day window is not shown.
 - Saved: `saved = 1`.
 
-The 30 day window, the list size of 10 and the period lengths are named
+The 30 day window, the list sizes of 10 and the period lengths are named
 constants in one place (`Constants`).
 
 ## Sources
@@ -145,6 +178,7 @@ constants in one place (`Constants`).
 | Hugging Face blog | RSS `huggingface.co/blog/feed.xml` | |
 | NVIDIA | RSS `blogs.nvidia.com/feed/` | |
 | Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
+| GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
 | Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
 
 Prefer the most stable method available: JSON API, then RSS, then sitemap,
@@ -160,6 +194,9 @@ then HTML. No headless browser.
   any days missed since the last fetch. Older days are fetched once.
 - Anthropic opens only articles whose sitemap `lastmod` is newer than the
   last successful fetch, at most 60 per refresh.
+- GitHub trending is 3 conditional requests per refresh. When some pages
+  answer `304` and others do not, the unchanged ones are requested again in
+  full (5 requests at most), because the snapshot is only stored whole.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue.
@@ -177,7 +214,8 @@ Duplicates are grouped, never deleted.
    filler such as "introducing", "announcing"), then token Jaccard. Compare
    only items published within 3 days of each other. Matches share a
    `clusterID`; the earliest published item is the cluster's lead and its id
-   is the cluster id.
+   is the cluster id. Repositories are never compared: `owner/name` titles
+   say nothing about two repositories being the same thing.
 
 Embeddings are deliberately not built. Add them only if fuzzy matching is
 shown to miss real duplicates.
