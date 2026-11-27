@@ -11,6 +11,12 @@ struct Hex: Equatable, Sendable, ExpressibleByIntegerLiteral {
 
     var c: Color { Color(.sRGB, red: channels[0], green: channels[1], blue: channels[2]) }
 
+    /// This colour with `other` laid over it at `alpha`.
+    func under(_ other: Hex, _ alpha: Double) -> Hex {
+        let mixed = zip(channels, other.channels).map { UInt32((($0 * (1 - alpha) + $1 * alpha) * 255).rounded()) }
+        return Hex(integerLiteral: mixed[0] << 16 | mixed[1] << 8 | mixed[2])
+    }
+
     /// WCAG relative luminance.
     var luminance: Double {
         let linear = channels.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
@@ -24,25 +30,91 @@ struct Hex: Equatable, Sendable, ExpressibleByIntegerLiteral {
     }
 }
 
-/// The cyanotype palette. Brass is for the pin and saved things only; madder only for
-/// what is rising fast right now.
+/// The glass palette. The ground is not a colour: it is the system material with a veil
+/// over it, so the desktop shows through. Text is the ink at full strength or dimmed.
 struct Theme: Equatable, Sendable {
-    let ground, surface, ink, quiet, brass, madder: Hex
+    /// Text. Secondary text is the ink at `dim`.
+    let ink: Hex
+    let dim: Double
+    /// Laid over the system material so text passes contrast on any wallpaper.
+    let veil: Hex
+    let veilOpacity: Double
+    /// What the system material is taken to be where it cannot be had: in offscreen
+    /// renders and in the contrast test.
+    let material: Hex
+    let materialOpacity: Double
+    /// The wallpaper that is hardest on the text: white under dark glass, black under light.
+    let hardestWallpaper: Hex
+    /// The whole ground when Reduce Transparency is on.
+    let solid: Hex
+    /// Selection: the filled tab. `onAccent` is the text on it.
+    let accent: Hex
+    let onAccent: Hex
+    /// The app mark, a pinned pin, the keyboard outline.
+    let tint: Hex
+    /// The selected period and the text on it.
+    let capsule: Hex
+    let onCapsule: Hex
+    /// Status dots.
+    let ok: Hex
+    let warn: Hex
+    /// A chip is its tint at `chipFill` over the ground, lettered in the tint pulled
+    /// towards the ink by `chipInk`.
+    let chipFill: Double
+    let chipInk: Double
 
-    /// Primary appearance: white line work on a Prussian blue ground.
     static let dark = Theme(
-        ground: 0x0E2A47, surface: 0x163A5F, ink: 0xF3F6F8,
-        quiet: 0x9CCFE3, brass: 0xE0B04A, madder: 0xEE8096
+        ink: 0xFFFFFF, dim: 0.66, veil: 0x000000, veilOpacity: 0.35,
+        material: 0x282828, materialOpacity: 0.62, hardestWallpaper: 0xFFFFFF, solid: 0x1E1E1E,
+        accent: 0x1D6FD6, onAccent: 0xFFFFFF, tint: 0x4DA3FF, capsule: 0xF2F2F4, onCapsule: 0x1C1C1E,
+        ok: 0x30D158, warn: 0xFF9F0A, chipFill: 0.25, chipInk: 0.85
     )
-    /// Inverted: blue ink on paper white. Quiet, brass and madder are darkened to stay readable.
     static let light = Theme(
-        ground: 0xF3F6F8, surface: 0xE4ECF2, ink: 0x0E2A47,
-        quiet: 0x2F5F82, brass: 0x7D5A0C, madder: 0xB02C49
+        ink: 0x000000, dim: 0.62, veil: 0xFFFFFF, veilOpacity: 0.35,
+        material: 0xF6F6F6, materialOpacity: 0.72, hardestWallpaper: 0x000000, solid: 0xF2F2F2,
+        accent: 0x1D6FD6, onAccent: 0xFFFFFF, tint: 0x0A60C8, capsule: 0xFFFFFF, onCapsule: 0x1C1C1E,
+        ok: 0x1FA345, warn: 0xD9780A, chipFill: 0.25, chipInk: 0.62
     )
+
+    var secondary: Color { ink.c.opacity(dim) }
+    var separator: Color { ink.c.opacity(0.12) }
+
+    /// The glass over the wallpaper that is hardest on the text.
+    var hardestGround: Hex {
+        hardestWallpaper.under(material, materialOpacity).under(veil, veilOpacity)
+    }
+
+    func chipText(_ tint: Hex) -> Hex { tint.under(ink, chipInk) }
+}
+
+/// One tint per source, the same everywhere it appears. Hacker News is orange.
+enum Tint {
+    static let neutral: Hex = 0x8E8E93
+    static let hackerNews: Hex = 0xF26522
+
+    private static let sources: [String: Hex] = [
+        "openai": 0x19A37F, "anthropic": 0xC8704F, "deepmind": 0x5B6CF0, "google_deepmind": 0x5B6CF0,
+        "google_ai": 0x9B6BE8, "google": 0x9B6BE8, "mistral": 0xE5484D, "hf_blog": 0xD9A400,
+        "huggingface": 0xD9A400, "huggingface_blog": 0xD9A400, "nvidia": 0x76B900, "meta_ai": 0x1E9BF0,
+        "meta": 0x1E9BF0, "hackernews": hackerNews, "reddit": 0xE0507A,
+    ]
+
+    private static let languages: [String: Hex] = [
+        "Python": 0x3572A5, "Rust": 0xDEA584, "Go": 0x00ADD8, "TypeScript": 0x3178C6, "JavaScript": 0xD9C63A,
+        "Swift": 0xF05138, "C++": 0xF34B7D, "Zig": 0xEC915C, "Kotlin": 0xA97BFF, "Java": 0xB07219,
+    ]
+
+    static func source(_ source: String) -> Hex { sources[source] ?? neutral }
+    static func language(_ language: String) -> Hex { languages[language] ?? neutral }
+    static var all: [Hex] { Array(sources.values) + Array(languages.values) + [neutral] }
 }
 
 private struct ThemeKey: EnvironmentKey {
     static let defaultValue = Theme.dark
+}
+
+private struct StandInKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 extension EnvironmentValues {
@@ -50,84 +122,128 @@ extension EnvironmentValues {
         get { self[ThemeKey.self] }
         set { self[ThemeKey.self] = newValue }
     }
+
+    /// True in offscreen renders, where materials and glass do not draw: flat stand-ins
+    /// are used instead.
+    var standIn: Bool {
+        get { self[StandInKey.self] }
+        set { self[StandInKey.self] = newValue }
+    }
 }
 
-/// The type scale, by role. Futura for lettering and numbers, like the lettering on a
-/// technical drawing; Charter for reading. Both ship with macOS, so nothing is bundled.
-/// Views ask for a role, never for a face or a size.
+/// The type scale, by role. The system font throughout. Views ask for a role, never a size.
 @MainActor
 enum Face {
-    static func lettering(_ size: CGFloat) -> Font { .custom("Futura-Medium", fixedSize: size) }
-    static func reading(_ size: CGFloat) -> Font { .custom("Charter-Roman", fixedSize: size) }
-
-    static let caption = lettering(11.5)   // plate captions, small counts
-    static let label = lettering(12.5)     // source names, facts, day headings
-    static let button = lettering(14)
-    static let name = lettering(14.5)      // owner/name of a repository
-    static let tab = lettering(15)
-    static let number = lettering(17)      // the number a row is ranked by
-    static let display = lettering(21)     // the number in the detail, a repository's title there
-
-    static let meta = reading(12.5)        // the quiet line under a title
-    static let note = reading(13.5)        // folded headlines, notices, plate labels
-    static let body = reading(14.5)        // abstracts and descriptions
-    static let title = reading(15)         // paper and article titles in lists
-    static let heading = Font.custom("Charter-Bold", fixedSize: 21)
-    static let byline = Font.custom("Charter-Italic", fixedSize: 13.5)
+    static let appName = Font.system(size: 20.5, weight: .bold)
+    static let title = Font.system(size: 15, weight: .semibold)   // row titles
+    static let body = Font.system(size: 12.5)                       // descriptions, abstracts
+    static let meta = Font.system(size: 12)                         // the line under a title
+    static let number = Font.system(size: 12, weight: .semibold).monospacedDigit()
+    static let rank = Font.system(size: 13, weight: .semibold).monospacedDigit()
+    static let chip = Font.system(size: 11, weight: .medium)
+    static let segment = Font.system(size: 12.5, weight: .medium)   // Daily, Weekly, Monthly
+    static let tab = Font.system(size: 13, weight: .medium)
+    static let footer = Font.system(size: 10.5)
+    static let icon = Font.system(size: 13, weight: .medium)        // pin, gear, refresh
 }
 
-/// Every animation and physical constant, by what it is for.
+/// Every animation, by what it is for.
 @MainActor
 enum Motion {
-    static let tab = Animation.spring(response: 0.42, dampingFraction: 0.86)
-    static let period = Animation.spring(response: 0.5, dampingFraction: 0.82)
+    /// The selected capsule sliding between tabs and periods, and the list following it.
+    static let tab = Animation.spring(response: 0.38, dampingFraction: 0.82)
+    static let period = Animation.spring(response: 0.38, dampingFraction: 0.82)
     static let reload = Animation.spring(response: 0.5, dampingFraction: 0.85)
-    static let unfold = Animation.spring(response: 0.38, dampingFraction: 0.86)
-    static let sheetOpen = Animation.spring(response: 0.46, dampingFraction: 0.82)
-    static let sheetClose = Animation.spring(response: 0.36, dampingFraction: 0.9)
-    static let pin = Animation.spring(response: 0.4, dampingFraction: 0.8)
+    static let unfold = Animation.spring(response: 0.36, dampingFraction: 0.86)
+    static let pin = Animation.spring(response: 0.34, dampingFraction: 0.5)
     /// Unpinning is quicker and quieter than pinning.
-    static let unpin = Animation.easeOut(duration: 0.13)
-    static let lift = Animation.spring(response: 0.3, dampingFraction: 0.7)
-    static let hover = Animation.easeOut(duration: 0.12)
+    static let unpin = Animation.easeOut(duration: 0.12)
+    static let hover = Animation.easeOut(duration: 0.14)
+    static let press = Animation.spring(response: 0.22, dampingFraction: 0.7)
     static let scroll = Animation.easeOut(duration: 0.2)
     /// The cross-fade that replaces movement under Reduce Motion, and short fades elsewhere.
     static let fade = Animation.easeOut(duration: 0.2)
-    static let expose = Animation.easeInOut(duration: 0.35)
-    static let exposing = Animation.easeOut(duration: 0.9).repeatForever(autoreverses: false)
-    static let pinDrop = Spring(response: 0.26, dampingRatio: 0.45)
-    static let bump = Spring(response: 0.3, dampingRatio: 0.4)
+    static let spin = Animation.linear(duration: 0.9).repeatForever(autoreverses: false)
+    static let pulse = Animation.easeOut(duration: 1.1).repeatForever(autoreverses: false)
 
-    /// Rows come up after the plate, top row first.
-    static func develop(row: Int) -> Animation {
-        .easeOut(duration: 0.55).delay(0.3 + Double(min(row, 12)) * 0.05)
+    /// Opening the popover: header, tabs, then the rows from the top, then the footer.
+    static func entrance(step: Int) -> Animation {
+        .spring(response: 0.42, dampingFraction: 0.84).delay(Double(min(step, 9)) * 0.035)
     }
-
-    // The plate.
-    /// Seconds for a mark to develop, and to fade back when it leaves the period.
-    static let developTime = 0.8
-    static let fadeTime = 0.5
-    /// How far a mark drifts from home, in points, and the spring that brings it back.
-    static let drift: CGFloat = 2.6
-    static let stiffness: CGFloat = 38
-    static let damping: CGFloat = 7.5
 }
 
-/// Fixed geometry of the popover, shared by the views and the plate simulation.
+/// Fixed geometry of the popover.
 enum Layout {
     static let popover = CGSize(width: 420, height: 640)
-    static let header: CGFloat = 50
-    static let plateOrigin = CGPoint(x: 12, y: header + 6)
-    static let plate = CGSize(width: 396, height: 250)
-    /// The part of the plate the marks live in; the strip below holds the period scale.
-    static let field = CGSize(width: 396, height: 208)
-    static let sheet = CGRect(x: 10, y: 10, width: 400, height: 620)
-    /// Left edge of text in lists and the header.
-    static let margin: CGFloat = 20
-    /// Gap between a row's leading column (number or source) and its text.
-    static let gap: CGFloat = 12
+    static let header: CGFloat = 54
+    static let footer: CGFloat = 30
+    /// Left and right edge of text.
+    static let margin: CGFloat = 16
+    /// How far a row's highlight sits inside the popover's edge.
+    static let rowInset: CGFloat = 6
 }
 
 /// In this SDK `@State` is a macro whose compiler plugin ships with Xcode only. Under
 /// Command Line Tools the property wrapper is still there; this name reaches it.
 typealias Stored = SwiftUI.State
+
+// MARK: Glass
+
+/// The popover's ground: the system material with the veil over it. Solid when Reduce
+/// Transparency is on. In offscreen renders a flat colour stands in for the material.
+struct Ground: View {
+    @Environment(\.theme) private var t
+    @Environment(\.standIn) private var standIn
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        if solid {
+            t.solid.c
+        } else {
+            ZStack {
+                if standIn { t.material.c.opacity(t.materialOpacity) } else { Material() }
+                t.veil.c.opacity(t.veilOpacity)
+            }
+        }
+    }
+
+    private struct Material: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSVisualEffectView {
+            let view = NSVisualEffectView()
+            view.material = .popover
+            view.blendingMode = .behindWindow
+            view.state = .active
+            return view
+        }
+
+        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    }
+}
+
+/// A control bar (the period switch, the tabs): Liquid Glass where the system has it,
+/// a faint fill of the ink elsewhere.
+struct GlassBar<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.theme) private var t
+    @Environment(\.standIn) private var standIn
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), !standIn {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(shape.fill(t.ink.c.opacity(0.09)))
+                .overlay(shape.stroke(t.ink.c.opacity(0.08), lineWidth: 1))
+        }
+    }
+}
+
+/// The small scale response of anything that is pressed.
+struct Press: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}

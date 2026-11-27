@@ -2,8 +2,10 @@ import AiNewsCore
 import SwiftUI
 
 /// `AiNewsBar --snapshot <dir>`: renders the main states of the popover to PNG, in both
-/// appearances, from the demo data (or from the database AINEWS_DB names). It draws an offscreen hosting view into a bitmap, so
-/// it needs no screen recording permission. This is how the design gets looked at.
+/// appearances, from the demo data (or from the database AINEWS_DB names). It draws an
+/// offscreen hosting view into a bitmap, so it needs no screen recording permission.
+/// Materials and Liquid Glass do not draw offscreen: the popover is staged on a painted
+/// wallpaper, with a flat colour standing in for the blurred desktop behind the glass.
 @MainActor
 enum Snapshot {
     static func run(directory: String) -> Never {
@@ -34,29 +36,27 @@ enum Snapshot {
         func shoot(_ name: String) async throws {
             for scheme in [ColorScheme.dark, .light] {
                 let url = directory.appending(path: "\(name)-\(scheme == .dark ? "dark" : "light").png")
-                try await capture(RootView().environmentObject(model), scheme: scheme, to: url)
+                try await capture(Stage().environmentObject(model), scheme: scheme, to: url)
                 print(url.path)
             }
         }
 
         let weekly = model.papers[.weekly] ?? []
+        let story = (model.news[.weekly] ?? []).flatMap(\.rows).first { !$0.others.isEmpty }
+        model.pose(tab: .news)
+        try await shoot("news")
+        model.pose(tab: .news, period: .daily, expanded: Set([story?.id].compactMap { $0 }))
+        try await shoot("news-unfolded")
+        model.pose(tab: .news, period: .monthly, failing: ["meta_ai", "anthropic"])
+        try await shoot("news-sources-failed")
         model.pose(tab: .papers)
         try await shoot("papers")
-        model.pose(tab: .papers, hover: weekly.dropFirst(3).first?.id)
-        try await shoot("papers-hover")
+        model.pose(tab: .papers, cursor: weekly.dropFirst().first?.id, expanded: Set([weekly.first?.id].compactMap { $0 }))
+        try await shoot("papers-abstract")
         model.pose(tab: .papers, period: .monthly)
         try await shoot("papers-monthly")
-        model.pose(tab: .papers, detail: weekly.first)
-        try await shoot("detail")
         model.pose(tab: .github)
         try await shoot("github")
-        model.pose(tab: .github, detail: model.repos[.weekly]?.first)
-        try await shoot("detail-repository")
-        let story = (model.news[.weekly] ?? []).flatMap(\.rows).first { !$0.others.isEmpty }
-        model.pose(tab: .news, expanded: Set([story?.id].compactMap { $0 }))
-        try await shoot("news-cluster")
-        model.pose(tab: .news, period: .monthly)
-        try await shoot("news-monthly")
         model.pose(tab: .saved)
         try await shoot("saved")
         guard demo else { return }
@@ -67,7 +67,7 @@ enum Snapshot {
     }
 
     private static func capture(_ view: some View, scheme: ColorScheme, to url: URL) async throws {
-        let size = Layout.popover
+        let size = Stage.size
         let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -86,5 +86,38 @@ enum Snapshot {
             throw CocoaError(.fileWriteUnknown)
         }
         try png.write(to: url)
+    }
+}
+
+/// The popover on a desktop, as the mockup shows it.
+private struct Stage: View {
+    static let margin: CGFloat = 36
+    static let size = CGSize(width: Layout.popover.width + margin * 2, height: Layout.popover.height + margin * 2)
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ZStack {
+            Wallpaper()
+            RootView()
+                .environment(\.standIn, true)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+    }
+
+    /// A bright, colourful desktop: the hard case for white text on glass.
+    private struct Wallpaper: View {
+        var body: some View {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.36, green: 0.30, blue: 0.80), Color(red: 0.16, green: 0.33, blue: 0.86)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color(red: 1.0, green: 0.72, blue: 0.45), .clear], center: UnitPoint(x: 0.95, y: 0.55), startRadius: 0, endRadius: 330)
+                RadialGradient(colors: [Color(red: 0.93, green: 0.55, blue: 0.75), .clear], center: UnitPoint(x: 0.1, y: 0.12), startRadius: 0, endRadius: 300)
+                RadialGradient(colors: [Color(red: 0.25, green: 0.75, blue: 0.95).opacity(0.8), .clear], center: UnitPoint(x: 0.25, y: 0.95), startRadius: 0, endRadius: 280)
+                RadialGradient(colors: [.white.opacity(0.75), .clear], center: UnitPoint(x: 0.7, y: 0.2), startRadius: 0, endRadius: 200)
+            }
+        }
     }
 }

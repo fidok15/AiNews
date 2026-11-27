@@ -5,8 +5,8 @@ papers and announcements from the big AI companies, plus the repositories
 trending on GitHub (all of them, not only AI). The user pins interesting
 items; everything else is a self-cleaning cache.
 
-Status: core (fetching, storage, dedupe) is being built first. The menu bar UI
-and its visual design come later and are out of scope until the user says so.
+Status: the core (fetching, storage, dedupe, refresh) and the menu bar app are
+both built. The visual direction is macOS glass, see "UI design".
 
 ## Stack
 
@@ -272,45 +272,92 @@ AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the
 How it runs without Xcode: a SwiftPM executable whose `App` has one
 `MenuBarExtra` scene with the window style; the app delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
-no Info.plist, no Dock icon). Quit is in the popover's context menu.
+no Info.plist, no Dock icon). Quit is in the gear's menu.
 
 `@State` is a macro in this SDK and its compiler plugin ships with Xcode only.
 Use `@Stored` (a typealias of the `State` property wrapper, in `Theme.swift`)
 instead. `@StateObject`, `@Environment`, `@FocusState` and `@Namespace` are
 fine.
 
-Structure: four tabs, News, Papers, GitHub, Saved. The first three share one
-period switch (Daily, Weekly, Monthly, default Weekly) and one plate: the
-period's items drawn as marks whose area is proportional to their number
-(upvotes, stars gained, headlines per company). The popover is 420 by 640.
+The direction is macOS glass: a translucent popover over the desktop, system
+typography, the look of a first-party menu bar utility. The mockup the user
+chose is the reference; `docs/design/` holds renders of the result.
 
-**The visual direction is not settled.** The first one, "cyanotype", was
-rejected by the user and a new one is being chosen; what is in the code is
-that first pass, kept only so the app builds and runs. Styling is isolated so
-that it can be replaced without touching the logic:
+Structure, top to bottom. The popover is 420 by 640.
 
-- `Theme.swift`: the palette (`Theme.dark`, `Theme.light`), the type roles
-  (`Face`), every animation and physical constant (`Motion`), and the fixed
-  geometry (`Layout`). Views ask for a role, never a font, size or curve.
-- `PlateArt.swift`: everything drawn: the marks on the plate (`PlateArt`), the
-  kind glyphs (`KindGlyph`) and the pin (`PinMark`).
-- `Views.swift`: composition of rows, cards, the detail sheet and the header.
+1. Header: the app mark (SF Symbol `brain`, also the menu bar icon, so a
+   template image), "AiNews", a status dot (green when every source answered
+   the last refresh, amber when some failed, grey before the first refresh,
+   pulsing while one runs), the Daily / Weekly / Monthly switch (default
+   Weekly, disabled on Saved), a gear and Refresh. The gear's menu lists every
+   source with the outcome of the last refresh, then Refresh and Quit AiNews.
+   It has no settings: add one only when it does something.
+2. Tabs: News, Papers, GitHub, Saved in one bar, each an SF Symbol and a
+   label, the selected one a filled blue rounded rectangle.
+3. One list for all four tabs (`ItemList`, rows from `AppModel.entries`), so a
+   row that is in both the old and the new selection moves instead of being
+   replaced. There is no plate and no detail sheet.
+4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
+   source status; when sources failed, the count opens the same status list.
 
-Logic that a redesign should not need to touch: `Model.swift` (state, store
-and refresh wiring, pinning, keyboard), `Plate.swift` (the mark simulation,
-hit testing and gestures), `Kinds.swift`, `DemoData.swift`, `Snapshot.swift`,
-`App.swift`.
+Rows. A semibold title of up to two lines, a line of facts under it, a pin at
+the right. Clicking a row opens its link.
 
-Rules that hold for any direction:
+- News: a source chip (one tint per source, `Tint` in `Theme.swift`; Hacker
+  News is orange), the age, and "N sources" for a cluster. A story with a
+  discussion gets an indented line under it (connector, orange triangle,
+  points, comments, arrow) that opens the discussion. A Hacker News row
+  carries its points and comments in the facts line instead.
+- Papers: the rank in the period at the left, the upvotes in a chip, then
+  first author "and N others", age, GitHub stars.
+- GitHub: rank, `owner/name`, the description, a language chip, stars gained
+  in the period, total stars.
+- Saved: all kinds, each with its tab's symbol where the rank would be.
+- Unfolding in place replaces the detail sheet: the chevron under the pin
+  (shown on hover, keyboard focus or when open), "N sources", or space. It
+  shows a paper's abstract, a story's summary and its other sources.
 
-- Text contrast is checked in `AiNewsBarTests` for both appearances; keep
-  every text colour at 4.5:1 or better on both grounds.
+Material and colour.
+
+- The ground is `Ground`: an `NSVisualEffectView` (`.popover`, behind window)
+  with a veil of black (dark) or white (light) at 35% over it, so text passes
+  contrast on any wallpaper. Reduce Transparency makes it a solid colour.
+- The two control bars use Liquid Glass (`glassEffect`, macOS 26 and later,
+  behind `#available`) through `GlassBar`, with a faint fill as the fallback.
+  The package minimum is still macOS 14.
+- Text is the ink (white or black) at full strength, or dimmed for secondary
+  text. Selection is blue (`accent`, a little deeper than system blue so
+  white text on it reaches 4.5:1). A pinned pin, the mark and the keyboard
+  outline use `tint`.
+- Materials and glass do not draw offscreen. `--snapshot` stages the popover
+  on a painted wallpaper with a flat colour standing in for the material
+  (`\.standIn`); the renders show layout and colour, not the real blur.
+
+Motion, all in `Motion` (`Theme.swift`): the selected capsule slides between
+periods and tabs with a spring (`Segmented`, one matched geometry effect);
+rows move, leave and arrive when the period or tab changes, and numbers count
+(`Count`); rows highlight on hover and scale a little when pressed; a pin
+fills and tilts in with a spring while the Saved tab's symbol bounces, and
+unpinning is quicker; during a refresh the symbol turns, the dot pulses and
+new rows slide in at the top; opening the popover plays one staggered
+entrance (`Entrance`).
+
+Files: `Theme.swift` (palette, tints, type roles in `Face`, `Motion`,
+`Layout`, `Ground`, `GlassBar`), `Views.swift` (everything drawn),
+`Model.swift` (state, store and refresh wiring, source status, pinning,
+keyboard), `Kinds.swift`, `DemoData.swift`, `Snapshot.swift`, `App.swift`.
+
+Rules:
+
+- Text contrast is checked in `AiNewsBarTests` for both appearances, over the
+  wallpaper that is hardest on the text and on the solid ground; keep every
+  text colour, chips included, at 4.5:1 or better.
 - Copy is plain and sentence case, and buttons say what they do ("Open
   paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
-- Respect Reduce Motion: movement becomes a short cross-fade and the plate
-  stops drifting.
-- Keyboard: arrows move through the list and between tabs, return opens, P
-  pins, space unfolds a story, D, W and M pick the period, R refreshes, escape
-  closes the detail. Rows, marks and controls carry VoiceOver labels.
+- Respect Reduce Motion (movement becomes a short cross-fade, nothing turns
+  or pulses) and Reduce Transparency (solid ground).
+- Keyboard: arrows move through the list and between tabs, return opens the
+  link, P pins, space unfolds a row, D, W and M pick the period, R refreshes,
+  escape folds everything back. Rows and controls carry VoiceOver labels.
 - Look at the work: `--snapshot` renders offscreen and needs no screen
   recording permission. The images in `docs/design/` come from it.

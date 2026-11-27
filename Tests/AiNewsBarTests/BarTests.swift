@@ -3,31 +3,30 @@ import Foundation
 import Testing
 @testable import AiNewsBar
 
-@Test func textColoursPassContrastOnBothGrounds() {
+/// Glass has no fixed ground, so text is checked where it is hardest to read: over the
+/// wallpaper that works against it (white under dark glass, black under light), and on the
+/// solid ground of Reduce Transparency.
+@Test func textPassesContrastOnGlassAndOnTheSolidGround() {
     for theme in [Theme.dark, .light] {
-        for colour in [theme.ink, theme.quiet, theme.brass, theme.madder] {
-            #expect(colour.contrast(theme.ground) >= 4.5)
-            #expect(colour.contrast(theme.surface) >= 4.5)
+        for ground in [theme.hardestGround, theme.solid] {
+            #expect(theme.ink.contrast(ground) >= 4.5)
+            #expect(ground.under(theme.ink, theme.dim).contrast(ground) >= 4.5)
+            for tint in Tint.all {
+                let chip = ground.under(tint, theme.chipFill)
+                #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
+            }
         }
+        #expect(theme.onAccent.contrast(theme.accent) >= 4.5)
+        #expect(theme.onCapsule.contrast(theme.capsule) >= 4.5)
     }
 }
 
-@Test func relaxedMarksDoNotOverlapAndStayOnThePlate() {
-    let values = [640, 590, 480, 388, 310, 270, 226, 205, 164, 148]
-    let k = PlateSim.scale(for: values)
-    let radii = values.map { k * sqrt(CGFloat($0)) }
-    var points = values.indices.map { PlateSim.seed("paper-\($0)") }
-    PlateSim.relax(&points, radii: radii)
-    for i in points.indices {
-        #expect(points[i].x - radii[i] >= 0 && points[i].x + radii[i] <= Layout.field.width)
-        #expect(points[i].y - radii[i] >= 0 && points[i].y + radii[i] <= Layout.field.height)
-        for j in points.indices where j > i {
-            let distance = hypot(points[i].x - points[j].x, points[i].y - points[j].y)
-            #expect(distance >= radii[i] + radii[j])
-        }
-    }
-    // Area is proportional to value.
-    #expect(abs(radii[0] * radii[0] / (radii[9] * radii[9]) - 640.0 / 148.0) < 0.001)
+@MainActor @Test func agesAreShort() {
+    let now = Date()
+    #expect(Fmt.ago(now.addingTimeInterval(-30), now: now) == "just now")
+    #expect(Fmt.ago(now.addingTimeInterval(-12 * 60), now: now) == "12m ago")
+    #expect(Fmt.ago(now.addingTimeInterval(-3 * 3600), now: now) == "3h ago")
+    #expect(Fmt.ago(now.addingTimeInterval(-2 * 86_400), now: now) == "2d ago")
 }
 
 @MainActor @Test func compactNumbers() {
@@ -69,11 +68,18 @@ import Testing
     model.togglePin(paper)
     #expect(!model.isSaved(paper) && model.saved.count == 3)
 
-    // The plate follows the tab and the period.
+    // One list serves every tab: its rows follow the tab and the period.
     model.select(Tab.papers)
-    #expect(model.plateItems.map(\.id) == papers[1].map(\.id))
+    #expect(model.entries.map(\.id) == papers[1].map(\.id))
+    #expect(model.entries.map(\.rank) == Array(1...papers[1].count))
     model.select(Period.daily)
-    #expect(model.sim.marks.map(\.item.id) == papers[0].map(\.id))
-    model.select(Tab.news)
-    #expect(model.plateItems.allSatisfy { $0.shape == .rules })
+    #expect(model.entries.map(\.id) == papers[0].map(\.id))
+    model.select(Tab.saved)
+    #expect(model.entries.count == 3)
+
+    // Every source is listed, and the demo says all of them answered.
+    #expect(model.sources.count == Adapters.all.count)
+    #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
+    model.pose(tab: .news, failing: ["openai"])
+    #expect(model.statusText == "1 source failed")
 }
