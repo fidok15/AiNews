@@ -26,12 +26,14 @@ enum Tab: Int, CaseIterable, Identifiable {
     var hasPeriod: Bool { self != .saved }
 }
 
-/// One source in the status list: when it last answered, and why it failed if it did.
+/// One source in the status list: whether it is on, when it last answered, and why it
+/// failed if it did.
 struct SourceLine: Identifiable, Equatable {
     let id: String
     let name: String
     let lastFetch: Date?
     let error: String?
+    var enabled = true
 }
 
 /// A headline, with the other items that carry the same story.
@@ -131,19 +133,21 @@ final class AppModel: ObservableObject {
                 news[period] = try await store.news(period: period, now: now)
             }
             let pinned = try await store.saved()
+            let off = try await store.disabledSources()
             var lines: [SourceLine] = []
             for adapter in Adapters.all {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
                 lines.append(SourceLine(
                     id: adapter.source, name: Fmt.sourceName(adapter.source),
-                    lastFetch: fetched, error: failures[adapter.source]
+                    lastFetch: fetched, error: failures[adapter.source], enabled: !off.contains(adapter.source)
                 ))
             }
             // A newer reload has started, with the topic as it is now: this one is obsolete.
             guard reload == reloads else { return }
             withAnimation(animated ? Motion.reload : nil) {
                 self.now = now
-                clusters = Dictionary(grouping: all.filter { $0.clusterID != nil }, by: { $0.clusterID ?? "" })
+                // A source that is off is not among a story's other sources either.
+                clusters = Dictionary(grouping: all.filter { $0.clusterID != nil && !off.contains($0.source) }, by: { $0.clusterID ?? "" })
                     .mapValues { $0.sorted { $0.publishedAt < $1.publishedAt } }
                 self.papers = papers
                 self.repos = repos
@@ -229,9 +233,24 @@ final class AppModel: ObservableObject {
         Int(item.extra["stars_\(period.rawValue)"] ?? "")
     }
 
-    /// When any source last answered.
-    var lastUpdated: Date? { sources.compactMap(\.lastFetch).max() }
-    var failedSources: [SourceLine] { sources.filter { $0.error != nil } }
+    /// The sources that are on. One that is off is neither fetched nor counted as failed.
+    var enabledSources: [SourceLine] { sources.filter(\.enabled) }
+    /// When any source that is on last answered.
+    var lastUpdated: Date? { enabledSources.compactMap(\.lastFetch).max() }
+    var failedSources: [SourceLine] { enabledSources.filter { $0.error != nil } }
+
+    /// Turns a source on or off for the app and the CLI alike. On fetches it right away
+    /// (the days it missed, by its last fetch); off only takes its items out of the lists.
+    func setEnabled(_ enabled: Bool, source: String) async {
+        guard let store else { return }
+        do {
+            try await store.setEnabled(enabled, source: source)
+        } catch {
+            errorText = "Could not turn \(Fmt.sourceName(source)) \(enabled ? "on" : "off") (\(error)). Try again."
+            return
+        }
+        if enabled, !refreshing { await refresh() } else { await reload() }
+    }
 
     // MARK: Navigation
 
@@ -327,7 +346,7 @@ final class AppModel: ObservableObject {
             summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        if failures.count == summary.sources.count {
+        if !summary.sources.isEmpty, failures.count == summary.sources.count {
             errorText = "No source answered. Check the connection, then try Refresh again."
         }
     }
@@ -340,8 +359,10 @@ final class AppModel: ObservableObject {
         // A source that always fails never gets a last fetch; the attempt time stops it
         // from triggering a refresh on every open.
         guard let store, !demo, Date().timeIntervalSince(lastAttempt) >= minimumAge else { return }
-        var oldest: Date? = .distantFuture
-        for adapter in Adapters.all {
+        let off = (try? await store.disabledSources()) ?? []
+        // Every source off: nothing is due.
+        var oldest: Date? = off.count < Adapters.all.count ? .distantFuture : Date()
+        for adapter in Adapters.all where !off.contains(adapter.source) {
             let fetched = try? await store.sourceState(for: adapter.source)?.lastFetch
             oldest = fetched.flatMap { fetched in oldest.map { min($0, fetched) } }
         }
@@ -432,7 +453,10 @@ final class AppModel: ObservableObject {
         developed = true
         isOpen = true
         sources = sources.map {
-            SourceLine(id: $0.id, name: $0.name, lastFetch: neverFetched ? nil : $0.lastFetch, error: failing.contains($0.id) ? "no answer" : nil)
+            SourceLine(
+                id: $0.id, name: $0.name, lastFetch: neverFetched ? nil : $0.lastFetch,
+                error: failing.contains($0.id) ? "no answer" : nil, enabled: $0.enabled
+            )
         }
     }
 }

@@ -52,6 +52,7 @@ do {
         for result in summary.sources {
             print("\(result.source): \(result.itemCount.map { "\($0) items" } ?? "failed: \(result.error ?? "")")")
         }
+        for source in try await store.disabledSources().sorted() { print("\(source): off") }
         print("removed \(summary.removed) old items")
         if let error = summary.categoriesError { print("arxiv categories: failed: \(error)") }
     case ("list", "papers"?, 2...4):

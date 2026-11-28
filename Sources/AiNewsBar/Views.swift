@@ -134,13 +134,15 @@ extension AppModel {
     }
 
     var statusText: String {
-        if refreshing { return demo ? "Refreshing" : "Checking \(sources.count) sources" }
+        if refreshing { return demo ? "Refreshing" : "Checking \(enabledSources.count) sources" }
+        if enabledSources.isEmpty { return "All sources off" }
         let failed = failedSources.count
         if failed > 0 { return failed == 1 ? "1 source failed" : "\(failed) sources failed" }
         return lastUpdated == nil ? "Not refreshed yet" : "All sources online"
     }
 
     func statusLine(_ source: SourceLine) -> String {
+        if !source.enabled { return "\(source.name): off" }
         if let error = source.error { return "\(source.name): failed (\(error.prefix(70)))" }
         guard let fetched = source.lastFetch else { return "\(source.name): not fetched yet" }
         return "\(source.name): fetched \(Fmt.ago(fetched, now: max(now, fetched)))"
@@ -152,9 +154,13 @@ struct StatusMenu: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        // Each source is a checkmark item: on or off, with the outcome of the last refresh.
         Section("Sources at the last refresh") {
             ForEach(model.sources) { source in
-                Label(model.statusLine(source), systemImage: source.error == nil ? "checkmark.circle" : "exclamationmark.triangle")
+                Toggle(model.statusLine(source), isOn: Binding(
+                    get: { source.enabled },
+                    set: { on in Task { await model.setEnabled(on, source: source.id) } }
+                ))
             }
         }
         Divider()
@@ -221,9 +227,21 @@ extension AppModel {
         switch tab {
         case .saved: "Nothing pinned yet.\nPin a story, a paper or a repository to keep it here."
         case .news, .papers, .github:
-            lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
+            enabledSources.isEmpty ? "Every source is off.\nTurn sources on in the gear menu."
+                : tabSource.flatMap { id in sources.first { $0.id == id && !$0.enabled } }
+                    .map { "\($0.name) is off.\nTurn it on in the gear menu." }
+                ?? (lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
                 : tab == .papers && topic != nil ? "No papers on this topic in this period.\nShow all papers, or try a longer period."
-                : "Nothing in this period.\nTry a longer one."
+                : "Nothing in this period.\nTry a longer one.")
+        }
+    }
+
+    /// The one source behind Papers or GitHub; News has many.
+    private var tabSource: String? {
+        switch tab {
+        case .papers: HFPapersAdapter().source
+        case .github: GitHubTrendingAdapter().source
+        case .news, .saved: nil
         }
     }
 }

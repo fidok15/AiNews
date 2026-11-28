@@ -141,3 +141,28 @@ import Testing
     #expect(model.statusText == "\(Adapters.all.count) sources failed")
     #expect(model.statusColour == .orange)
 }
+
+@MainActor @Test func aSourceThatIsOffLeavesTheListsAndIsNotCountedAsFailed() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let pinned = try #require(model.saved.first { $0.kind == .news })
+    let source = pinned.source
+    await model.setEnabled(false, source: source)
+
+    // Its rows leave News, also as another source of a story; a pinned one stays in Saved.
+    let rows = Period.allCases.flatMap { (model.news[$0] ?? []).flatMap(\.rows) }
+    #expect(!rows.contains { $0.item.source == source || $0.others.contains { $0.source == source } })
+    #expect(model.saved.contains { $0.id == pinned.id })
+    #expect(model.sources.first { $0.id == source }.map(model.statusLine) == "\(Fmt.sourceName(source)): off")
+    // A failure of a source that is off is not a failure.
+    model.pose(tab: .news, failing: [source])
+    #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
+
+    // Every source off: the lists say so and where to turn them on.
+    for line in model.sources { await model.setEnabled(false, source: line.id) }
+    model.select(Tab.papers)
+    #expect(model.entries.isEmpty)
+    #expect(model.emptyText == "Every source is off.\nTurn sources on in the gear menu.")
+    #expect(model.statusText == "All sources off")
+}

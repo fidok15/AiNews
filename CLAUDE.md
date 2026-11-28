@@ -22,7 +22,8 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     the UI exists (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
-    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
+    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
+    skips the sources turned off in the app and lists them as off.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
 
@@ -148,6 +149,15 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
 - `items`: the record above, `id` primary key, `UNIQUE(url)`. A conflict on
   either is handled the same way (rule 2).
 - `source_state(source, etag, last_modified, last_fetch)`: for conditional GET.
+- `disabled_sources(source)`: the sources the user turned off in the gear menu, one
+  row each (`Store.disabledSources`, `Store.setEnabled`). The app and the CLI share it.
+  `Refresh.run` drops these adapters before any request, so a source that is off gets
+  zero requests and has no entry in `RefreshSummary.sources`; with `hf_papers` off the
+  arXiv categories lookup (`Refresh.labelPapers`) does not run either. Papers, News and
+  Repos leave out an off source's items (`source NOT IN disabled_sources`); Saved keeps
+  them and nothing is deleted, so the window cleanup removes them as usual. A merged
+  news row has the company's `source` and follows the company. Turned back on, a source
+  fetches what it missed by its `last_fetch`, as after any gap.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -213,6 +223,8 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   snapshot older than the 30 day window is not shown.
 - Saved: `saved = 1`.
 
+Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
+
 The 30 day window, the list sizes of 10 and the period lengths are named
 constants in one place (`Constants`).
 
@@ -258,6 +270,7 @@ News stands in for all three as the community source.
 - GitHub trending is 3 conditional requests per refresh. When some pages
   answer `304` and others do not, the unchanged ones are requested again in
   full (5 requests at most), because the snapshot is only stored whole.
+- A source the user turned off is not requested at all (`disabled_sources`).
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue.
@@ -366,8 +379,13 @@ and Increase Contrast change that glass in the system, not in this code.
    while one runs), the Daily / Weekly / Monthly switch
    (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
-   lists every source with the outcome of the last refresh, then Refresh and
-   Quit AiNews. It has no settings: add one only when it does something.
+   lists every source as a checkmark item (a `Toggle`) with the outcome of the
+   last refresh, or "off", then Refresh and Quit AiNews. Turning a source on
+   refreshes; turning it off only reloads the lists. A source that is off does
+   not count as failed in the dot, the footer or the refresh-due check; with
+   every source off the status says "All sources off" and the lists say where
+   to turn them on (Papers and GitHub also say when their one source is off).
+   There are no other settings: add one only when it does something.
 2. Tabs: News, Papers, GitHub, Saved as a `Picker` with the `tabs` style
    (macOS 27). Text only (rule 13). Selection, tint and movement are the
    system's.
