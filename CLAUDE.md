@@ -326,7 +326,8 @@ AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the
 How it runs without Xcode: a SwiftPM executable whose app delegate owns an
 `NSStatusItem` and an `NSPopover` that hosts `RootView`. The delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
-no Info.plist, no Dock icon). Quit is in the gear's menu. It is `NSPopover`
+no Info.plist, no Dock icon). Quit is in the gear's menu and in the menu a right click
+(or control-click) on the menu bar icon opens; a left click opens the popover. It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
 (`--inspect`).

@@ -1,3 +1,4 @@
+import AppKit
 import AiNewsCore
 import Combine
 import Foundation
@@ -165,4 +166,17 @@ import Testing
     #expect(model.entries.isEmpty)
     #expect(model.emptyText == "Every source is off.\nTurn sources on in the gear menu.")
     #expect(model.statusText == "All sources off")
+}
+
+/// A right click or a control-click on the menu bar icon opens the Quit menu; a plain left
+/// click opens the popover.
+@MainActor @Test func rightClickOrControlClickWantsTheMenu() {
+    func click(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+    }
+    #expect(AppDelegate.wantsMenu(click(.rightMouseUp)))
+    #expect(AppDelegate.wantsMenu(click(.leftMouseUp, .control)))
+    #expect(!AppDelegate.wantsMenu(click(.leftMouseUp)))
+    #expect(!AppDelegate.wantsMenu(nil))
 }

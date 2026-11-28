@@ -33,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // An SF Symbol is a template image: the menu bar tints it.
         item.button?.image = NSImage(systemSymbolName: AppMark.symbol, accessibilityDescription: "AiNews")
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        item.button?.action = #selector(clicked)
+        // The action fires for the right button too; `clicked` sorts the two out.
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         popover.behavior = .transient
         popover.delegate = self
         popover.contentSize = Layout.popover
@@ -55,6 +57,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             await model.start()
             if CommandLine.arguments.contains("--inspect") { inspect() }
         }
+    }
+
+    /// A right click (or control-click) opens a menu with Quit; a left click the popover.
+    @objc private func clicked() {
+        guard Self.wantsMenu(NSApp.currentEvent) else { return toggle() }
+        if popover.isShown { popover.performClose(nil) }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Quit AiNews", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        // Set only for this click: a menu left on the item would take the left click too.
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    static func wantsMenu(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        return event.type == .rightMouseUp || event.modifierFlags.contains(.control)
     }
 
     @objc private func toggle() {
