@@ -694,7 +694,8 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   end of the line. A topic chip on a row ticks only its label; the same chip
   again, when it is the only one ticked, shows all. Escape also clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
-  in the period, total stars.
+  in the period, total stars. The language chip is the neutral chip with a dot in
+  the language's GitHub colour before the name, as on GitHub, also in Saved.
 - Saved: three sections in the tabs' order, News, Papers, GitHub
   (`AppModel.savedSections`), each headed by the tab's symbol, its name and the
   count (`SectionHeader`: plain text in the list, not pinned, no fill, a VoiceOver
@@ -717,7 +718,12 @@ the system focus colour (rules 10, 11). The only colours made here are the
 chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
 near-black with its tint at 30% in dark) and is lettered in the tint pulled
 towards the ink, so what the glass shows behind it does not decide whether it
-can be read. One tint per source still tells the sources apart.
+can be read. One tint per source still tells the sources apart. A language's
+colour is GitHub's (`Languages.swift`: 70 languages copied from Linguist's
+`languages.yml` `color` field on 2026-11-30, no request at run time; others get the
+neutral grey). It is only a dot with a hairline, never lettering or a fill, because
+many of those colours (JavaScript's yellow) fail 4.5:1 as either; the name sits on the
+neutral chip. To add a language, copy its value from Linguist, never from memory.
 
 Motion, all in `Motion` (`Theme.swift`). The system moves its own parts: the
 selection in both pickers, the press and hover of the glass buttons, the menu
@@ -730,7 +736,7 @@ opening the popover plays one staggered entrance (`Entrance`), which belongs to
 that one open: closed or reopened before it starts, it does not play.
 
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
-`Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
+`Layout`, `concentric`), `Languages.swift` (GitHub's language colours), `Views.swift` (everything drawn), `Model.swift`
 (state, store and refresh wiring, source status, pinning, topic filter,
 keyboard), `Kinds.swift` (source names and sections, discussions), `DemoData.swift`,
 `Snapshot.swift` (also `Wallpaper`, the painted backdrop), `Staging.swift` (`--stage`),

@@ -24,6 +24,19 @@ import Testing
     }
 }
 
+/// A language's GitHub colour is a dot, never lettering or the fill behind it: every
+/// language is named on the neutral chip, which the test above holds to 4.5:1, so a
+/// colour such as JavaScript's yellow cannot make a name unreadable. The table is
+/// Linguist's values; a language it lacks gets the neutral colour.
+@Test func languagesKeepTheirGitHubColourAsADotOnTheNeutralChip() {
+    #expect(Languages.colors.count >= 60)
+    #expect(Tint.language("Python") == 0x3572A5)
+    #expect(Tint.language("JavaScript") == 0xF1E05A)
+    #expect(Tint.language("Swift") == 0xF05138)
+    #expect(Tint.language("Brainfuck++") == Tint.neutral)
+    #expect(Tint.all.contains(Tint.neutral))
+}
+
 @MainActor @Test func topicLabelsAreTickedInTheStoreAndAnyTickedLabelMatches() async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
