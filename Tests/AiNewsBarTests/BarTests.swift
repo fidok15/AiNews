@@ -381,3 +381,56 @@ private actor Recorder: HTTPClient {
     for item in model.saved { model.togglePin(item) }
     #expect(model.lines.isEmpty && model.emptyText.hasPrefix("Nothing pinned yet."))
 }
+
+/// Saved can show one kind: its rows without a header, the keys 1 to 4 pick it, and a kind
+/// with nothing saved says so.
+@MainActor @Test func savedShowsOneKindAtATime() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.select(Tab.saved)
+    #expect(model.savedKind == .saved)
+    // The keys work only on Saved.
+    model.select(Tab.news)
+    #expect(!model.handle(key: KeyEquivalent("3"), characters: "3") && model.savedKind == .saved)
+    model.select(Tab.saved)
+
+    #expect(model.handle(key: KeyEquivalent("3"), characters: "3"))
+    #expect(model.savedKind == .papers)
+    #expect(model.savedSections.map(\.tab) == [.papers])
+    #expect(!model.lines.isEmpty && model.lines.allSatisfy { !$0.id.hasPrefix("header-") })
+    #expect(model.entries.allSatisfy { $0.item.kind == .paper })
+    #expect(model.entries.map(\.id) == model.saved.filter { $0.kind == .paper }.map(\.id))
+    // The keyboard walks only what is shown.
+    #expect(model.handle(key: .upArrow, characters: ""))
+    #expect(model.cursorID == model.entries.last?.id)
+
+    _ = model.handle(key: KeyEquivalent("4"), characters: "4")
+    #expect(model.savedKind == .github && model.entries.allSatisfy { $0.item.kind == .repo })
+    #expect(model.cursorID == nil)
+    _ = model.handle(key: KeyEquivalent("2"), characters: "2")
+    #expect(model.savedKind == .news && model.entries.allSatisfy { $0.item.kind == .news })
+
+    // A kind with nothing saved stays selectable and says so.
+    for repo in model.saved.filter({ $0.kind == .repo }) { model.togglePin(repo) }
+    model.selectSaved(.github)
+    #expect(model.savedKind == .github && model.lines.isEmpty)
+    #expect(model.emptyText == "No saved repositories yet.\nPin a repository to keep it here.")
+
+    // All keeps the sections.
+    _ = model.handle(key: KeyEquivalent("1"), characters: "1")
+    #expect(model.savedKind == .saved)
+    #expect(model.lines.map(\.id).filter { $0.hasPrefix("header-") } == ["header-News", "header-Papers"])
+}
+
+/// A source that answered with nothing in the window reads so, not as fetched or failed.
+@MainActor @Test func aSourceWithNothingRecentSaysSo() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let meta = try #require(model.sources.first { $0.id == "meta_ai" })
+    #expect(model.statusLine(meta).contains("fetched"))
+    model.markEmpty(["meta_ai"])
+    #expect(model.statusLine(meta) == "Meta AI: no posts in the last 30 days")
+    #expect(!model.failedSources.contains { $0.id == "meta_ai" })
+}

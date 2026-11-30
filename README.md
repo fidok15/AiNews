@@ -7,12 +7,37 @@ repositories trending on GitHub. You pin what you want to keep; everything else 
 itself after 30 days.
 
 <p>
-  <img src="docs/design/news-dark.png" width="400" alt="The AiNews popover in dark mode, showing the News tab">
-  <img src="docs/design/papers-light.png" width="400" alt="The AiNews popover in light mode, showing the Papers tab">
+  <img src="docs/screenshots/news-dark.png" width="400" alt="The AiNews popover in dark mode, showing the News tab">
+  <img src="docs/screenshots/papers-dark.png" width="400" alt="The AiNews popover in dark mode, showing the Papers tab filtered to one topic">
+</p>
+<p>
+  <img src="docs/screenshots/github-dark.png" width="400" alt="The AiNews popover in dark mode, showing the GitHub tab">
+  <img src="docs/screenshots/saved-dark.png" width="400" alt="The AiNews popover in dark mode, showing Saved in sections">
+</p>
+<p>
+  <img src="docs/screenshots/news-light.png" width="400" alt="The AiNews popover in light mode, showing the News tab">
 </p>
 
-The images are offscreen renders, so the Liquid Glass background and the selected tab's
-label are missing; in the menu bar the popover sits on the system's glass.
+These are the real popover and its Liquid Glass, on real data from a refresh, photographed
+by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from source).
+
+## What it shows
+
+- **News**: the 20 top stories of the day, week or month. A story is one article and every
+  source that carries it, ranked by how many sources carry it, then by community points. A
+  story discussed on Hacker News or Lobsters has a line that opens the discussion.
+- **Papers**: the 30 most upvoted papers on Hugging Face Daily Papers in the period. Each
+  paper has up to three topic labels (Audio, Robotics, Agents, LLM and 14 more). The topic
+  menu above the list shows only papers with the labels you tick; clicking a label on a row
+  shows only that label.
+- **GitHub**: the 10 repositories on GitHub's trending pages that gained the most stars in
+  the period, with their language and total stars. All of GitHub, not only AI.
+- **Saved**: what you pinned, in three sections, News, Papers and GitHub, most recently
+  pinned first. In place of the period switch, Saved has All, News, Papers and GitHub to
+  show one kind only. Pinned items are kept with their full text, also after they leave
+  the other tabs.
+
+The Daily, Weekly and Monthly switch picks the period for News, Papers and GitHub.
 
 ## Install
 
@@ -23,14 +48,26 @@ curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install
 The script downloads the newest release from GitHub, checks its SHA-256 against the checksum
 published with the release, puts `AiNews.app` in `~/Applications` and links `ainews` into
 `~/.local/bin`. If `~/.local/bin` is not on your `PATH`, it prints the line to add. It does
-not need `sudo`.
+not need `sudo`. While no release is published, it says there is nothing to install yet;
+build from source instead.
 
 Then type `ainews` to start the app. Click the brain in the menu bar to open it.
 
-AiNews is not signed with an Apple Developer ID. Installed with `curl` it opens normally,
-because `curl` does not mark downloads as quarantined. If you download `AiNews.zip` from the
-releases page in a browser instead, macOS blocks the app; open System Settings > Privacy &
-Security and choose Open Anyway.
+### Unsigned build
+
+AiNews is not signed with an Apple Developer ID and not notarised: the app is signed ad hoc,
+which only proves the files were not changed after the build. Apple has not checked it.
+Installed with `curl` it opens normally, because `curl` does not mark downloads as
+quarantined, and the installer checks the SHA-256 published with the release instead. If
+you download `AiNews.zip` from the releases page in a browser, macOS blocks the app; open
+System Settings > Privacy & Security and choose Open Anyway, if you trust the build.
+
+### Update
+
+`ainews update` installs the newest release over the installed app and restarts it if it
+was running; when the new version does not start, the old one is put back. The same runs
+from Check for updates in the right-click menu of the menu bar icon. An installed version is
+never replaced by an older one.
 
 ## Commands
 
@@ -38,24 +75,38 @@ Security and choose Open Anyway.
 ainews                         start the menu bar app
 ainews quit                    stop the menu bar app
 ainews refresh                 fetch every source that is on now
-ainews list news [period]      AI news, newest first
+ainews list news [period]      the top AI stories
 ainews list papers [period] [label]
-                               the 10 most upvoted papers, optionally on one label
+                               the 30 most upvoted papers, optionally on one label
 ainews list repos [period]     the 10 repositories that gained the most stars
-ainews list saved              everything you pinned
+ainews list saved              everything you pinned, by kind
 ainews save <id>               pin an item (ids are in the lists)
 ainews unsave <id>             unpin an item
 ainews update                  install the newest release
+ainews install                 copy this AiNews.app to ~/Applications and link ainews
 ainews version                 print the version
 ainews help                    print the help
 ```
 
 A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists the labels.
+`ainews refresh` skips the sources turned off in the app.
 
-In the app: arrows move through the list and between tabs, return opens a link, P pins,
-space unfolds a row, D, W and M pick the period, R refreshes, escape steps back. The gear
-menu turns sources on and off and has Launch at login. A right click on the menu bar icon
-shows the version and has Check for updates (the same as `ainews update`) and Quit AiNews.
+## In the app
+
+- Keyboard: the arrows move through the list and between tabs, return opens a link, P pins,
+  space unfolds a row (a paper's abstract, a story's summary and its other sources), D, W
+  and M pick the period, on Saved 1, 2, 3 and 4 pick All, News, Papers and GitHub, R
+  refreshes, escape folds rows back, then clears the topic filter, then closes.
+- The gear menu turns sources on and off: News as a whole, each of its groups (Companies,
+  Labs, Media, Analysis, Community) and each source, then Papers and GitHub, which have one
+  source each. Every entry says whether it is on and how the last refresh went. A source
+  that is off gets no requests and its items leave the lists; what you pinned stays. The
+  gear menu also has Launch at login (only for the installed app), Refresh and Quit AiNews.
+- A right click on the menu bar icon shows the version, Check for updates (only for the
+  installed app) and Quit AiNews.
+- The dot next to the name is green when every source answered the last refresh, orange
+  when some did not, and grey before the first one. The footer says when the last refresh
+  was and how many sources failed; the count opens the list of them.
 
 ## Sources
 
@@ -73,8 +124,8 @@ shows the version and has Check for updates (the same as `ainews update`) and Qu
 | Lobsters | stories tagged `ai` | RSS |
 | GitHub trending | all trending repositories, daily, weekly and monthly | trending pages |
 
-Each source can be turned off in the gear menu, where they are grouped as Companies, Labs,
-Media, Analysis and Community; a source that is off gets no requests.
+That is 23 sources; arXiv is only asked for the categories of papers already stored. Each
+source can be turned off in the gear menu.
 
 ## Privacy
 
@@ -109,6 +160,17 @@ install that build: `dist/AiNews.app/Contents/MacOS/ainews install`.
 
 `swift run` has no app bundle, so Launch at login and Check for updates are hidden there.
 
+### Screenshots
+
+`swift run AiNewsBar --stage docs/screenshots` takes the pictures at the top of this page.
+It refreshes every source into a new temporary database (never yours), pins a few items,
+opens the popover over a window that paints a wallpaper, photographs the popover in each
+state and removes the temporary database. The pictures hold only the app's own windows, so
+nothing else on your screen can be in them. It takes them only when the terminal already
+has the Screen Recording permission, and never asks for it. Without the permission, or with
+no folder given, it leaves the staged popover on screen for pictures taken by hand
+(Control-C in the terminal ends it and removes the temporary database).
+
 ## Uninstall
 
 Turn off Launch at login in the gear menu first if you turned it on. Then:
@@ -119,7 +181,7 @@ rm -rf ~/Applications/AiNews.app ~/.local/bin/ainews
 rm -rf ~/Library/Application\ Support/AiNews    # your pins and the cache
 ```
 
-Installed with Homebrew: `brew uninstall --cask ainews` (add `--zap` to remove the data too).
+Homebrew is planned, not available: there is no tap yet.
 
 ## Releasing
 

@@ -115,17 +115,22 @@ private struct Stage: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
     }
+}
 
-    /// A bright, colourful desktop: the hard case for white text on glass.
-    private struct Wallpaper: View {
-        var body: some View {
+/// A bright, colourful desktop drawn in code: the hard case for white text on glass. The
+/// renders here and the staged backdrop (`--stage`) share it. Sizes follow the frame, so
+/// it looks the same at any size.
+struct Wallpaper: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let r = max(proxy.size.width, proxy.size.height) / 710
             ZStack {
                 LinearGradient(colors: [Color(red: 0.36, green: 0.30, blue: 0.80), Color(red: 0.16, green: 0.33, blue: 0.86)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Color(red: 1.0, green: 0.72, blue: 0.45), .clear], center: UnitPoint(x: 0.95, y: 0.55), startRadius: 0, endRadius: 330)
-                RadialGradient(colors: [Color(red: 0.93, green: 0.55, blue: 0.75), .clear], center: UnitPoint(x: 0.1, y: 0.12), startRadius: 0, endRadius: 300)
-                RadialGradient(colors: [Color(red: 0.25, green: 0.75, blue: 0.95).opacity(0.8), .clear], center: UnitPoint(x: 0.25, y: 0.95), startRadius: 0, endRadius: 280)
-                RadialGradient(colors: [.white.opacity(0.75), .clear], center: UnitPoint(x: 0.7, y: 0.2), startRadius: 0, endRadius: 200)
+                RadialGradient(colors: [Color(red: 1.0, green: 0.72, blue: 0.45), .clear], center: UnitPoint(x: 0.95, y: 0.55), startRadius: 0, endRadius: 330 * r)
+                RadialGradient(colors: [Color(red: 0.93, green: 0.55, blue: 0.75), .clear], center: UnitPoint(x: 0.1, y: 0.12), startRadius: 0, endRadius: 300 * r)
+                RadialGradient(colors: [Color(red: 0.25, green: 0.75, blue: 0.95).opacity(0.8), .clear], center: UnitPoint(x: 0.25, y: 0.95), startRadius: 0, endRadius: 280 * r)
+                RadialGradient(colors: [.white.opacity(0.75), .clear], center: UnitPoint(x: 0.7, y: 0.2), startRadius: 0, endRadius: 200 * r)
             }
         }
     }

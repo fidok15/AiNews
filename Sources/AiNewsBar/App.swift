@@ -2,7 +2,8 @@ import AiNewsCore
 import SwiftUI
 
 /// Entry point. `--demo` runs on a temporary, seeded database; `--snapshot <dir>` renders
-/// the main states to PNG and exits; `--inspect` opens the popover, prints which system
+/// the main states to PNG and exits; `--stage [<dir>]` shows the real popover over a painted
+/// backdrop on a temporary database and, with a folder, photographs it; `--inspect` opens the popover, prints which system
 /// glass and material views are in it, and exits.
 @main
 enum Main {
@@ -11,6 +12,9 @@ enum Main {
         let arguments = CommandLine.arguments
         if let flag = arguments.firstIndex(of: "--snapshot") {
             Snapshot.run(directory: arguments.dropFirst(flag + 1).first ?? "docs/design")
+        }
+        if let flag = arguments.firstIndex(of: "--stage") {
+            Staging.run(directory: arguments.dropFirst(flag + 1).first)
         }
         let app = NSApplication.shared
         let delegate = AppDelegate()

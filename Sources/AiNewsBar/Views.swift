@@ -67,13 +67,21 @@ struct Header: View {
             Label("AiNews", systemImage: AppMark.symbol).font(Face.appName).fixedSize()
             StatusDot()
             Spacer(minLength: 8)
-            Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
-                ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
+            // Saved has no period: in the same place it picks which kind it shows.
+            Group {
+                if model.tab.hasPeriod {
+                    Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
+                        ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } else {
+                    Picker("Show", selection: Binding(get: { model.savedKind }, set: { model.selectSaved($0) })) {
+                        ForEach([Tab.saved, .news, .papers, .github]) { Text($0.savedTitle).tag($0) }
+                    }
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .disabled(!model.tab.hasPeriod)
             // Glass samples what is around it, so buttons that sit together share a container.
             GlassEffectContainer {
                 HStack(spacing: 6) {
@@ -144,6 +152,8 @@ extension AppModel {
     func statusLine(_ source: SourceLine) -> String {
         if !source.enabled { return "\(source.name): off" }
         if let error = source.error { return "\(source.name): failed (\(error.prefix(70)))" }
+        // Answered, but nothing recent (Meta AI's blog at times): neither failed nor fresh.
+        if empty.contains(source.id) { return "\(source.name): no posts in the last \(Constants.windowDays) days" }
         guard let fetched = source.lastFetch else { return "\(source.name): not fetched yet" }
         return "\(source.name): fetched \(Fmt.ago(fetched, now: max(now, fetched)))"
     }
@@ -274,8 +284,9 @@ extension AppModel {
         case .news: stories.map { .row(Entry(item: $0.item, others: $0.others)) }
         case .papers, .github: ranked.enumerated().map { .row(Entry(item: $1, rank: $0 + 1)) }
         case .saved:
+            // One kind picked: its rows alone, the switch already says what they are.
             savedSections.flatMap { section in
-                [Line.header(section.tab, count: section.items.count)]
+                (savedKind == .saved ? [Line.header(section.tab, count: section.items.count)] : [])
                     + section.items.map { .row(Entry(item: $0, others: others(for: $0))) }
             }
         }
@@ -283,7 +294,13 @@ extension AppModel {
 
     var emptyText: String {
         switch tab {
-        case .saved: "Nothing pinned yet.\nPin a story, a paper or a repository to keep it here."
+        case .saved:
+            switch savedKind {
+            case .news: "No saved news yet.\nPin a story to keep it here."
+            case .papers: "No saved papers yet.\nPin a paper to keep it here."
+            case .github: "No saved repositories yet.\nPin a repository to keep it here."
+            case .saved: "Nothing pinned yet.\nPin a story, a paper or a repository to keep it here."
+            }
         case .news, .papers, .github:
             enabledSources.isEmpty ? "Every source is off.\nTurn sources on in the gear menu."
                 : tabIsOff ? (tab == .news ? "Every news source is off.\nTurn them on here or in the gear menu."
@@ -340,6 +357,7 @@ struct ItemList: View {
             }
             .onChange(of: model.tab) { proxy.scrollTo("top", anchor: .top) }
             .onChange(of: model.period) { proxy.scrollTo("top", anchor: .top) }
+            .onChange(of: model.savedKind) { proxy.scrollTo("top", anchor: .top) }
         }
         .overlay {
             if lines.isEmpty {
