@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or updates AiNews from the newest GitHub release:
 #
-#   curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
+#   curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
 #
 # Downloads AiNews.zip and AiNews.zip.sha256 from github.com/fidok15/AiNews over HTTPS,
 # checks the SHA-256 before running anything in the archive, then lets the downloaded
@@ -38,7 +38,7 @@ fetch() {
     # HTTPS only, also after GitHub's redirect to its download host. No -f: the status
     # code tells a missing release (404) from a server error.
     status=0
-    code=$(curl -sL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$work/$1" -w '%{http_code}' \
+    code=$(curl -q -sL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$work/$1" -w '%{http_code}' \
         "$releases/latest/download/$1") || status=$?
     case $status:$code in
         0:2??) ;;

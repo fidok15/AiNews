@@ -21,6 +21,14 @@ let package = Package(
                 "-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing",
             ])]
         ),
+        // Install, update and the CLI's commands; `ainews` is an executable target.
+        .testTarget(
+            name: "ainewsTests",
+            dependencies: ["ainews", "AiNewsCore"],
+            swiftSettings: [.unsafeFlags([
+                "-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing",
+            ])]
+        ),
         .testTarget(
             name: "AiNewsCoreTests",
             dependencies: ["AiNewsCore"],

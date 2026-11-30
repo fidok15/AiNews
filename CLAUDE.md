@@ -19,11 +19,11 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
   Adding a dependency needs the user's approval.
 - Targets:
   - `AiNewsCore` (library): models, store, source adapters, dedupe, refresh.
-  - `ainews` (executable): the one command users type. With no arguments it
-    starts the menu bar app; `ainews help` (`-h`, `--help`, and after an
+  - `ainews` (executable): the one command users type. With no arguments (or
+    `ainews start`) it starts the menu bar app; `ainews help` (`-h`, `--help`, and after an
     unknown command), `ainews version` (`--version`), `ainews quit`,
     `ainews update` and `ainews install` manage the app (see "Release and
-    install"). These never open the database. The rest is a thin CLI over the
+    install"), all parsed by `AppControl.Command`. These never open the database. The rest is a thin CLI over the
     core (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
@@ -33,6 +33,9 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     names each source as it finishes on stderr, so stdout stays the summary.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
+  - `ainewsTests`: the `ainews` target's tests (install and rollback with each step
+    made to fail through `AppControl.Steps`, update target, commands, terminal output,
+    the installer's curl options).
 
 ## Commands
 
@@ -167,6 +170,11 @@ Adapters are registered in one place: `Adapters.all` in
 
 `Item.makeID(canonicalKey:)` derives `id`: the first 16 hex characters of the
 SHA-256 of the canonical key (a repository's key is its url).
+
+`URLSessionHTTPClient` follows a redirect only to https on the same site (the
+last two host labels; every source redirect seen on 2026-11-30 stayed on its
+site, so there is no allow-list) and refuses a body over 10 MB
+(`bodyLimit`); both are errors of that source.
 
 `HTTPClient` is a protocol so adapters are tested against fixture data, never
 the live network.
@@ -436,7 +444,8 @@ labelled set.
   passes through in the refresh, drops an item whose url is not http or https
   with a host, and drops `hn_url`, `lobsters_url`, `hf_url` or `github_url` when it is not one.
   The app opens links only through `AppModel.openWeb`, which checks the same
-  rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown.
+  rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown, and the CLI
+  prints it through `printable`, which drops control characters and bidi overrides.
 - Keep it small: no abstraction with one implementation beyond the two
   protocols above, no config for values that never change.
 - Parsers get a test with a real captured fixture under
@@ -468,27 +477,36 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
 - `scripts/install.sh` (also `curl ... | sh`): refuses before macOS 27,
   downloads `AiNews.zip` and `AiNews.zip.sha256` from
   `github.com/fidok15/AiNews/releases/latest/download/` (HTTPS only, also
-  after redirects), checks the SHA-256, unpacks with `ditto`, and only then
+  after redirects; every `curl` starts with `-q`, so `~/.curlrc` cannot turn off
+  certificate checks), checks the SHA-256, unpacks with `ditto`, and only then
   runs the downloaded `ainews install`. `AINEWS_RELEASES` may replace the
   base with a `file://` URL, for tests; any other value is refused. A failed
   download says which case it is: a `404` (no release published yet, or one
   without the file; a missing `file://` file is the same) says there is
   nothing to install and exits 3, which is not an error; no answer at all
   says to check the connection; any other status names it.
-- `ainews install` copies its bundle to `~/Applications` (or `AINEWS_APPS`),
-  staged in the same folder and swapped in with `renamex_np(RENAME_SWAP)`, so
-  the app is never half-replaced; the same version is left as it is, and an
+- `ainews install` (`AppControl.place`) copies its bundle to `~/Applications` (or
+  `AINEWS_APPS`), staged in the same folder and swapped in with
+  `renamex_np(RENAME_SWAP)`, so the app is never half-replaced. Whatever sits at
+  `AiNews.app` must have this bundle's `CFBundleIdentifier`, else nothing is copied
+  and the error names what is there. The same version is left as it is, and an
   installed version newer than this one is never downgraded (versions compare
-  numerically). A copy of the replaced app that was running is quit and started
-  again. When the new app does not start, or quits within 3 seconds, the old app
-  (still in the staging folder) is swapped back and started with
-  `--update-failed <reason>`, which it shows in an alert. It links
+  numerically). A copy of the replaced app that was running is quit before the
+  swap; one that does not quit leaves everything as it was, and a failed swap
+  starts it again. After the swap the staging folder holds the old app, which is
+  removed only once the new one has run for 3 seconds from the destination path
+  (or when none was running). When the new app does not start, quits within 3
+  seconds or another copy answers, the old app is swapped back and started with
+  `--update-failed <reason>`, which it shows in an alert; when that swap fails
+  too, the old app stays in the staging folder and the error gives its path and
+  the commands to put it back. It links
   `~/.local/bin/ainews` and says what to add to PATH when that is missing. A
   file at the link's place that is not an AiNews link stops the install
   before anything is copied.
 - `ainews update` refuses when a Homebrew `Caskroom/ainews` exists (it says
-  `brew upgrade --cask ainews`), else runs the bundle's own `install.sh` with
-  `AINEWS_APPS` set to the folder the bundle is in.
+  `brew upgrade --cask ainews`) and when the bundle is not named `AiNews.app`
+  (the installer would replace another path), else runs the bundle's own
+  `install.sh` with `AINEWS_APPS` set to the folder the bundle is in.
 - Check for updates, in the menu bar icon's right-click menu (bundle only), runs the
   bundle's `ainews update` off the main thread, its output in a temporary file (not a pipe:
   the updater outlives the app it restarts). The result is an alert: already the newest

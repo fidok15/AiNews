@@ -45,4 +45,4 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "AiNews ${GITHUB_REF_NAME#v}" \
-            --notes "Install or update: curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
+            --notes "Install or update: curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
