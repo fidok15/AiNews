@@ -1,0 +1,48 @@
+# Builds and tests every pull request and every push to main, on the runner the Release
+# workflow uses (macOS 27, Xcode 27).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Package.swift passes the Command Line Tools path of the Swift Testing macro plugin.
+      # On a runner with Xcode the compiler finds the plugin in its own toolchain; this
+      # step records which toolchain and whether that path exists, for when the tests fail.
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          swift --version
+          ls -d /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing \
+            || echo "No Command Line Tools testing plugin on this runner"
+
+      - name: Build
+        run: swift build
+
+      # Fails when no test ran, so a test target that stops compiling or being found
+      # cannot pass as an empty run.
+      - name: Test
+        run: |
+          swift test 2>&1 | tee test.log
+          if ! grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' test.log \
+            || grep -Eq 'Test run with 0 tests' test.log; then
+            echo "::error::swift test ran no tests in at least one test target"
+            exit 1
+          fi

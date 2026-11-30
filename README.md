@@ -229,6 +229,11 @@ release. Without the workflow, `scripts/release.sh --publish` builds locally and
 release with `gh`. The cask template is `homebrew/Casks/ainews.rb`; copy a release's
 `ainews.rb` into a tap repository to offer `brew install --cask`.
 
+## Security
+
+To report a vulnerability privately, and for what the installer and the release do and do
+not guarantee, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
