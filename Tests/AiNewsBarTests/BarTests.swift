@@ -779,7 +779,8 @@ private struct Gate: SourceAdapter {
     let asked = await http.urls.count
     #expect(asked > 0)
 
-    let choices: [TimeInterval] = [1800, 10_800, 21_600, 3600]
+    // Weekly, then the shortest: the refresh just attempted counts, so no burst.
+    let choices: [TimeInterval] = [604_800, 1800, 86_400, 10_800, 21_600, 3600]
     for choice in choices {
         var settings = model.refreshSettings
         settings.background = choice
@@ -793,6 +794,49 @@ private struct Gate: SourceAdapter {
     #expect(await http.urls.count == asked)
     #expect(try await model.store?.refreshSettings().background == 3600)
     await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+}
+
+/// The background loop waits for the next refresh by the stored last fetch, not a whole
+/// interval from launch: a day after the last refresh, across a restart.
+@MainActor @Test func aDailyRefreshIsDueByTheLastFetchAcrossARestart() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    let store = try Store(path: path)
+    try await store.setRefreshSettings(RefreshSettings(background: 86_400, onOpen: false, openAge: 900))
+    func fetched(hoursAgo: Double) async throws {
+        for adapter in Adapters.all {
+            try await store.setSourceState(SourceState(source: adapter.source, lastFetch: Date().addingTimeInterval(-hoursAgo * 3600)))
+        }
+    }
+    func launch() async -> (AppModel, Recorder, Pauses) {
+        let model = AppModel(demo: false, path: path)
+        let http = Recorder(), pauses = Pauses()
+        model.http = http
+        model.pause = { seconds in
+            pauses.values.append(seconds)
+            try? await Task.sleep(for: .seconds(86_400))
+        }
+        await model.start()
+        return (model, http, pauses)
+    }
+
+    // Last refreshed 23 hours ago: nothing now, and the wait is the hour left.
+    try await fetched(hoursAgo: 23)
+    var (model, http, pauses) = await launch()
+    try await until { !pauses.values.isEmpty }
+    #expect(await http.urls.isEmpty)
+    #expect(pauses.values[0] == 3600)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
+
+    // Restarted 2 hours later (25 hours since): it refreshes at once. (Stopping the first
+    // model's loop stored Off, so daily is stored again.)
+    try await store.setRefreshSettings(RefreshSettings(background: 86_400, onOpen: false, openAge: 900))
+    try await fetched(hoursAgo: 25)
+    (model, http, pauses) = await launch()
+    try await until { !pauses.values.isEmpty }
+    #expect(await !http.urls.isEmpty)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
 }
 
 /// Off runs no background loop, and Refresh still refreshes.

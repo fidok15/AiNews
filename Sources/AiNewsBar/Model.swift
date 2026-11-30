@@ -201,7 +201,11 @@ final class AppModel: ObservableObject {
     /// Replaces the background loop with one at the current interval, or none when Off.
     /// The new loop first refreshes only if the data is older than its interval, and a
     /// refresh attempted within that interval counts (`refreshIfDue`), so shortening the
-    /// interval brings at most one refresh, never a burst.
+    /// interval brings at most one refresh, never a burst. It then waits until the next
+    /// refresh is due by the stored last fetch (`secondsUntilDue`), not a whole interval
+    /// from now: after a restart a daily refresh comes a day after the last one, not a day
+    /// after launch. The wait is on the continuous clock, which runs while the Mac sleeps,
+    /// so a refresh due during sleep comes on waking.
     private func scheduleBackground() {
         background?.cancel()
         background = nil
@@ -214,7 +218,7 @@ final class AppModel: ObservableObject {
                 // Its own task: rescheduling cancels the loop, never a refresh it started.
                 await Task { await refreshIfDue(minimumAge: interval) }.value
                 guard !Task.isCancelled else { return }
-                await pause(interval)
+                await pause(await secondsUntilDue(interval))
             }
         }
     }
@@ -573,15 +577,32 @@ final class AppModel: ObservableObject {
     func refreshIfDue(minimumAge: TimeInterval) async {
         // A source that always fails never gets a last fetch; the attempt time stops it
         // from triggering a refresh on every open.
-        guard let store, !demo, Date().timeIntervalSince(lastAttempt) >= minimumAge else { return }
+        guard store != nil, !demo, Date().timeIntervalSince(lastAttempt) >= minimumAge else { return }
+        if Refresh.isDue(oldestLastFetch: await oldestLastFetch(), minimumAge: minimumAge) { await refresh() }
+    }
+
+    /// The oldest stored last fetch among the sources that are on; nil when one was never
+    /// fetched, `distantFuture` when every source is off (nothing is due).
+    private func oldestLastFetch() async -> Date? {
+        guard let store else { return nil }
         let off = (try? await store.disabledSources()) ?? []
-        // Every source off: nothing is due.
         var oldest: Date? = off.count < Adapters.all.count ? .distantFuture : Date()
         for adapter in Adapters.all where !off.contains(adapter.source) {
             let fetched = try? await store.sourceState(for: adapter.source)?.lastFetch
             oldest = fetched.flatMap { fetched in oldest.map { min($0, fetched) } }
         }
-        if Refresh.isDue(oldestLastFetch: oldest, minimumAge: minimumAge) { await refresh() }
+        return oldest
+    }
+
+    /// Seconds until `refreshIfDue(minimumAge: interval)` would refresh: when both the
+    /// oldest last fetch and the last attempt are `interval` old, rounded up to a whole
+    /// minute. At least a minute, so a source that keeps failing is not asked in a loop, and
+    /// at most `interval`.
+    func secondsUntilDue(_ interval: TimeInterval, now: Date = Date()) async -> TimeInterval {
+        let byFetch = (await oldestLastFetch()).map { $0.addingTimeInterval(interval).timeIntervalSince(now) } ?? 0
+        let byAttempt = lastAttempt.addingTimeInterval(interval).timeIntervalSince(now)
+        let wait = (max(byFetch, byAttempt) / 60).rounded(.up) * 60
+        return min(interval, max(60, wait))
     }
 
     // MARK: Pinning

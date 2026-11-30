@@ -561,6 +561,7 @@ private func community(points: Int, comments: Int) -> Item {
     #expect(RefreshSettings.defaults.openRefreshAge == TimeInterval(15 * 60))
     #expect(RefreshSettings(background: 0, onOpen: false, openAge: 300).openRefreshAge == nil)
     #expect(RefreshSettings.backgroundChoices.filter { $0 > 0 }.min() == TimeInterval(30 * 60))
+    #expect(RefreshSettings.backgroundChoices.contains(86_400) && RefreshSettings.backgroundChoices.contains(604_800))
 
     let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -572,6 +573,11 @@ private func community(points: Int, comments: Int) -> Item {
     try await store.setRefreshSettings(chosen)
     store = try Store(path: path)
     #expect(try await store.refreshSettings() == chosen)
+    for long in [86_400.0, 604_800] {
+        try await store.setRefreshSettings(RefreshSettings(background: long, onOpen: true, openAge: 900))
+        #expect(try await Store(path: path).refreshSettings().background == long)
+    }
+    try await store.setRefreshSettings(chosen)
 
     // Not one of the choices, not 0 or 1, not a whole number: each reads as its default.
     try await store.run("UPDATE settings SET value = 60 WHERE key = 'background_refresh'")

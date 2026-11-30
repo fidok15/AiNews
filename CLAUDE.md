@@ -396,12 +396,20 @@ News and Lobsters stand in for all three as the community sources.
   not by a second refresh.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes. These are the defaults (`Constants.backgroundRefreshInterval`,
-  `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours
-  or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
+  `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours,
+  once a day, once a week or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
   on purpose: more often would only repeat requests that return nothing new. A change
   reschedules the background loop at once (`AppModel.scheduleBackground`); the new loop
   refreshes only when the data is older than its interval and a refresh attempted within
-  it counts, so a shorter interval brings at most one refresh, never a burst.
+  it counts, so a shorter interval brings at most one refresh, never a burst. It then
+  waits until the next refresh is due by the stored `last_fetch` (and the last attempt),
+  rounded up to a minute (`AppModel.secondsUntilDue`), never a whole interval from launch,
+  so a restart does not push a daily refresh back; the wait is `Task.sleep` on the
+  continuous clock, which runs through sleep, so a refresh due while the Mac slept comes on
+  waking. Refresh on open is independent of it. A day or a week is safe for papers and
+  Hacker News (both fetch the days missed since `last_fetch`) and Anthropic (the sitemap
+  lists every article); feeds and Meta give only what they still list, so a busy feed can
+  lose entries over a week, and the trending snapshot is as old as the last refresh. Settings says so.
 - One failing source must not fail the refresh: log it and continue. Every source
   error, and the arXiv lookup's, passes through `Refresh.reason`: one plain line, no
   NSError dump or URL; the summary adds "; the next refresh retries". A source that answered but

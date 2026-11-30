@@ -62,11 +62,14 @@ struct SettingsView: View {
                 } label: {
                     Text("Background refresh")
                     Text("Every 30 minutes is the most often: the sources change slowly, so refreshing more often "
-                        + "would only repeat requests that return nothing new. Off leaves Refresh and opening the popover.")
+                        + "would only repeat requests that return nothing new. Off leaves Refresh and opening the popover. "
+                        + "Once a day or a week still gets every paper and Hacker News story, but busy news feeds "
+                        + "list only their latest posts, so some news can be missed, and GitHub trending is as old "
+                        + "as the last refresh.")
                 }
                 Toggle(isOn: model.refreshSetting(\.onOpen)) {
                     Text("Refresh when the popover opens")
-                    Text("Only when the data is older than the age below.")
+                    Text("Only when the data is older than the age below, whatever the background refresh is.")
                 }
                 if model.refreshSettings.onOpen {
                     Picker("When older than", selection: model.refreshSetting(\.openAge)) {
@@ -110,6 +113,8 @@ struct SettingsView: View {
     static func every(_ seconds: TimeInterval) -> String {
         switch Int(seconds) {
         case 0: "Off"
+        case 86_400: "Once a day"
+        case 7 * 86_400: "Once a week"
         case 3600: "Every hour"
         case let s where s % 3600 == 0: "Every \(s / 3600) hours"
         case let s: "Every \(s / 60) minutes"

@@ -161,8 +161,12 @@ source can be turned off in the gear menu.
 - Requests carry a generic browser `User-Agent` and nothing about you: no name, email,
   identifier or the list of things you pinned.
 - It refreshes at most once an hour, and when you open it after 15 minutes or more. Settings
-  can change both: every 30 minutes, 1, 3 or 6 hours or never in the background, and on open
-  after 5, 15 or 60 minutes or never. 30 minutes is the most often, because the sources change
+  can change both: every 30 minutes, 1, 3 or 6 hours, once a day, once a week or never in the
+  background, and on open after 5, 15 or 60 minutes or never; the two are independent. The
+  background schedule counts from the last refresh, also across a restart or sleep. Once a
+  day or a week still catches every paper and Hacker News story, but news feeds list only
+  their latest posts (The Decoder about 2 days, The Verge about 5), so some news can be
+  missed, and GitHub trending is as old as the last refresh. 30 minutes is the most often, because the sources change
   slowly and more often would only repeat requests that return nothing new. Feeds are
   fetched with conditional requests, so an unchanged feed costs one short answer.
 - Everything is stored in one SQLite file on your Mac:

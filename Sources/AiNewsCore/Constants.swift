@@ -74,8 +74,10 @@ public struct RefreshSettings: Sendable, Equatable {
     public var openAge: TimeInterval
 
     /// 30 minutes is the shortest on purpose: more often would only repeat requests that
-    /// return nothing new (CLAUDE.md, "Being a polite, cheap client").
-    public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 0]
+    /// return nothing new (CLAUDE.md, "Being a polite, cheap client"). A day and a week are
+    /// for quiet use: papers and Hacker News fetch the days they missed, feeds only what
+    /// they still list.
+    public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 86_400, 7 * 86_400, 0]
     public static let openAgeChoices: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
     public static let defaults = RefreshSettings(
         background: Constants.backgroundRefreshInterval, onOpen: true, openAge: Constants.openRefreshMinimumAge
