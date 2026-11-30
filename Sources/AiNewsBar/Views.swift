@@ -170,6 +170,9 @@ struct StatusMenu: View {
             }
         }
         Divider()
+        if model.canLaunchAtLogin {
+            Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+        }
         Button("Refresh") { Task { await model.refresh() } }
         Button("Quit AiNews") { NSApplication.shared.terminate(nil) }
     }

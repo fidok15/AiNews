@@ -19,8 +19,12 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
   Adding a dependency needs the user's approval.
 - Targets:
   - `AiNewsCore` (library): models, store, source adapters, dedupe, refresh.
-  - `ainews` (executable): thin CLI over the core, used to exercise it before
-    the UI exists (`ainews refresh`,
+  - `ainews` (executable): the one command users type. With no arguments it
+    starts the menu bar app; `ainews help` (`-h`, `--help`, and after an
+    unknown command), `ainews version` (`--version`), `ainews quit`,
+    `ainews update` and `ainews install` manage the app (see "Release and
+    install"). These never open the database. The rest is a thin CLI over the
+    core (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
     `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
@@ -33,9 +37,15 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
 ```
 swift build
 swift test
+swift run ainews                  # start the menu bar app built next to it
 swift run ainews refresh
 swift run ainews list papers
+scripts/release.sh                # dist/AiNews.app, dist/AiNews.zip(.sha256), dist/ainews.rb
 ```
+
+The version is one constant, `Constants.version` in
+`Sources/AiNewsCore/Constants.swift`, used by the CLI, the app (right-click
+menu) and `scripts/release.sh`, which reads it from that line.
 
 `swift test` works under Command Line Tools only because the test target in
 `Package.swift` passes `-plugin-path` for the Swift Testing macro plugin
@@ -336,6 +346,54 @@ shown to miss real duplicates.
   `Tests/AiNewsCoreTests/Fixtures/`. Tests never hit the network.
 - Commit only when the user asks.
 
+## Release and install
+
+There is no Developer ID: the bundle is signed ad hoc (`codesign -s -`) and
+never notarised. That works because the installer downloads with `curl`,
+which sets no quarantine attribute. Nothing removes a quarantine attribute.
+
+- Layout. `AiNews.app/Contents/MacOS/` holds `AiNewsBar` (the bundle's
+  executable) and `ainews`; `Contents/Resources/install.sh` is a copy of
+  `scripts/install.sh`. `Info.plist` (written by `scripts/release.sh`):
+  `io.github.fidok15.AiNews`, `LSUIElement`, `LSMinimumSystemVersion` 27.0.
+  `~/.local/bin/ainews` is a symlink to the `ainews` in the bundle; `ainews`
+  resolves its own path and is "bundled" when it sits in
+  `<x>.app/Contents/MacOS`. arm64 only: macOS 27 does not run on Intel.
+- Start and quit (`AppControl` in `Sources/ainews/AppControl.swift`). Bundled,
+  `ainews` opens the bundle through Launch Services; after `swift build` it
+  spawns the `AiNewsBar` next to it in a new session (`POSIX_SPAWN_SETSID`),
+  so closing the terminal does not end it. Running copies are matched by
+  path, never by name: the bundle's path when bundled, the exact executable
+  otherwise, so another checkout's or another install's app is left alone.
+- `scripts/install.sh` (also `curl ... | sh`): refuses before macOS 27,
+  downloads `AiNews.zip` and `AiNews.zip.sha256` from
+  `github.com/fidok15/AiNews/releases/latest/download/` (HTTPS only, also
+  after redirects), checks the SHA-256, unpacks with `ditto`, and only then
+  runs the downloaded `ainews install`. `AINEWS_RELEASES` may replace the
+  base with a `file://` URL, for tests; any other value is refused.
+- `ainews install` copies its bundle to `~/Applications` (or `AINEWS_APPS`),
+  staged in the same folder and swapped in with `renamex_np(RENAME_SWAP)`, so
+  the app is never half-replaced; the same version is left as it is. A copy
+  of the replaced app that was running is quit and started again. It links
+  `~/.local/bin/ainews` and says what to add to PATH when that is missing. A
+  file at the link's place that is not an AiNews link stops the install
+  before anything is copied.
+- `ainews update` refuses when a Homebrew `Caskroom/ainews` exists (it says
+  `brew upgrade --cask ainews`), else runs the bundle's own `install.sh` with
+  `AINEWS_APPS` set to the folder the bundle is in.
+- Launch at login: `SMAppService.mainApp`, one toggle in the gear menu, shown
+  only when the app runs from a bundle.
+- Homebrew: `homebrew/Casks/ainews.rb` is a template; `scripts/release.sh`
+  writes the filled-in `dist/ainews.rb`, which goes into a release and then
+  into a tap.
+- Releases: `.github/workflows/release.yml` runs on a `v*` tag on the
+  `xcode-27` runner (macOS 27): checks the tag against `Constants.version`,
+  tests, runs `scripts/release.sh`, attaches the zip, checksum and cask.
+  `scripts/release.sh --publish` does the same from this machine with `gh`.
+- Test install and update only against a `file://` fixture with `HOME`
+  pointed into a `mktemp -d` directory, never the real `~/Applications`,
+  `PATH` or login items.
+
 ## UI design
 
 The menu bar app is the `AiNewsBar` target (`Sources/AiNewsBar/`), tested by
@@ -350,11 +408,12 @@ swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
 
-How it runs without Xcode: a SwiftPM executable whose app delegate owns an
+How it runs without Xcode: a SwiftPM executable (wrapped in `AiNews.app` for
+a release, see "Release and install") whose app delegate owns an
 `NSStatusItem` and an `NSPopover` that hosts `RootView`. The delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
-no Info.plist, no Dock icon). Quit is in the gear's menu and in the menu a right click
-(or control-click) on the menu bar icon opens; a left click opens the popover. It is `NSPopover`
+no Info.plist, no Dock icon; the bundle's Info.plist says `LSUIElement` too). Quit is in the gear's menu and in the menu a right click
+(or control-click) on the menu bar icon opens, under the version; a left click opens the popover. It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
 (`--inspect`).
@@ -410,8 +469,9 @@ and Increase Contrast change that glass in the system, not in this code.
    lists every source as a checkmark item (a `Toggle`) with the outcome of the
    last refresh, or "off", in sections with headers: Companies, Labs, Media,
    Analysis, Community (Hacker News, Lobsters, Hugging Face Papers, GitHub);
-   then Refresh and Quit AiNews. A source's display name and its section sit
-   together in `Sources.all` (`Kinds.swift`). Turning a source on
+   then Launch at login (bundle only), Refresh and Quit AiNews. A source's
+   display name and its section sit together in `Sources.all` (`Kinds.swift`).
+   Turning a source on
    refreshes; turning it off only reloads the lists. A source that is off does
    not count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off" and the lists say where

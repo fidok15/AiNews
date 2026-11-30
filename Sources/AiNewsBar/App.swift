@@ -1,3 +1,4 @@
+import AiNewsCore
 import SwiftUI
 
 /// Entry point. `--demo` runs on a temporary, seeded database; `--snapshot <dir>` renders
@@ -64,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard Self.wantsMenu(NSApp.currentEvent) else { return toggle() }
         if popover.isShown { popover.performClose(nil) }
         let menu = NSMenu()
+        // A title without an action is shown disabled: the version, for bug reports.
+        menu.addItem(withTitle: "AiNews \(Constants.version)", action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "Quit AiNews", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         // Set only for this click: a menu left on the item would take the left click too.
         item.menu = menu

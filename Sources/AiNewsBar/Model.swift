@@ -1,4 +1,5 @@
 import AiNewsCore
+import ServiceManagement
 import SwiftUI
 
 enum Tab: Int, CaseIterable, Identifiable {
@@ -250,6 +251,27 @@ final class AppModel: ObservableObject {
             return
         }
         if enabled, !refreshing { await refresh() } else { await reload() }
+    }
+
+    // MARK: Launch at login
+
+    /// A login item needs an app bundle; `swift run` has none, so the toggle is hidden there.
+    let canLaunchAtLogin = Bundle.main.bundleURL.pathExtension == "app"
+    /// On while registered, also while macOS waits for the user to allow it in System Settings.
+    @Published private(set) var launchAtLogin = Bundle.main.bundleURL.pathExtension == "app"
+        && [.enabled, .requiresApproval].contains(SMAppService.mainApp.status)
+
+    func setLaunchAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if on { try service.register() } else { try service.unregister() }
+        } catch {
+            errorText = "Could not turn launch at login \(on ? "on" : "off") (\(error.localizedDescription)). "
+                + "Check Login Items in System Settings."
+        }
+        // Login items can be switched off in System Settings, which then asks the user.
+        if on, service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        launchAtLogin = [.enabled, .requiresApproval].contains(service.status)
     }
 
     // MARK: Navigation
