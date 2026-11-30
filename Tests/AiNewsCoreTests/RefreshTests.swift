@@ -275,8 +275,10 @@ private struct AsyncAdapter: SourceAdapter {
 
         let other = try Store(path: store.path)
         await #expect(throws: RefreshBusy()) { try await Refresh.run(store: other, http: NoHTTP(), adapters: [], now: now) }
+        #expect(Refresh.isRunning(store.path))
         releaseNow.yield()
         _ = try await first.value
+        #expect(!Refresh.isRunning(store.path))
         _ = try await Refresh.run(store: other, http: NoHTTP(), adapters: [], now: now)
     }
 }

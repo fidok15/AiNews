@@ -113,13 +113,21 @@ do {
         // so stdout stays the summary below.
         let off = try await store.disabledSources()
         let pending = Mutex(Adapters.all.count { !off.contains($0.source) })
-        let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all) { source in
+        let summary: RefreshSummary
+        do {
+            summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all) { source in
             var line = "\(source.source) \(source.error == nil ? "done" : "failed")\n"
             // The arXiv lookup after the last source can take a few more seconds.
             if pending.withLock({ $0 -= 1; return $0 }) == 0, !off.contains(HFPapersAdapter().source) {
                 line += "arxiv categories...\n"
             }
             FileHandle.standardError.write(Data(line.utf8))
+            }
+        } catch is RefreshBusy {
+            // Not a failure: the other refresh (the app or another ainews) stores the same.
+            // EX_TEMPFAIL, so a script can tell it from an error (1).
+            FileHandle.standardError.write(Data("ainews: a refresh is already running (the app or another ainews); its results will be in the lists when it ends\n".utf8))
+            exit(75)
         }
         for result in summary.sources { print("\(result.source): \(printable(result.outcome))") }
         for source in try await store.disabledSources().sorted() { print("\(source): off") }

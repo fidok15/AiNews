@@ -578,9 +578,9 @@ private actor Answers: HTTPClient {
     #expect(model.errorText == nil)
 }
 
-/// A source switched on while a refresh runs is fetched by one more refresh when that one
-/// ends: the running one was asked without it.
-@MainActor @Test func aSourceTurnedOnDuringARefreshGetsAFollowUp() async throws {
+/// A source switched on while a refresh runs costs no second refresh: `Refresh.run` fetches
+/// it in a follow-up pass (`aSourceTurnedOnDuringARefreshIsFetchedWhenItEnds`).
+@MainActor @Test func aSourceTurnedOnDuringARefreshAddsNoSecondRefresh() async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
@@ -592,6 +592,48 @@ private actor Answers: HTTPClient {
     await model.setEnabled(true, source: "openai")
     await running.value
     watch.cancel()
-    #expect(refreshes == 2)
+    #expect(refreshes == 1)
     #expect(!model.refreshing)
+}
+
+/// Another process refreshing the same database is not an error for the app: it stays in
+/// the running state until that refresh ends, then reloads, and asks nothing itself.
+@MainActor @Test func aRefreshRunningElsewhereIsNotAnError() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    let model = AppModel(demo: false, path: path)
+    model.frozenTime = 1000
+    await model.start()
+    let other = try Store(path: path)
+    let (release, releaseNow) = AsyncStream.makeStream(of: Void.self)
+    let (started, startedNow) = AsyncStream.makeStream(of: Void.self)
+    let slow = Gate(source: "openai") {
+        startedNow.yield()
+        for await _ in release { break }
+    }
+    let cli = Task { try await Refresh.run(store: other, http: Answers(), adapters: [slow]) }
+    for await _ in started { break }
+
+    let http = Recorder()
+    model.http = http
+    let app = Task { await model.refresh() }
+    while !model.refreshing { await Task.yield() }
+    try await Task.sleep(for: .seconds(1.5))
+    #expect(model.refreshing)
+    releaseNow.yield()
+    _ = try await cli.value
+    await app.value
+    #expect(!model.refreshing)
+    #expect(model.errorText == nil)
+    #expect(await http.urls.isEmpty)
+}
+
+private struct Gate: SourceAdapter {
+    let source: String
+    let wait: @Sendable () async -> Void
+    func fetch(since: Date, http: HTTPClient, state: SourceState?) async throws -> FetchResult {
+        await wait()
+        return FetchResult(items: [])
+    }
 }

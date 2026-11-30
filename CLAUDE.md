@@ -376,7 +376,11 @@ News and Lobsters stand in for all three as the community sources.
 - One refresh of a database at a time, across processes: `Refresh.run` takes an
   advisory lock (`flock`) on `<database>.refresh` and throws `RefreshBusy` when
   another refresh holds it. The kernel releases it when the process ends, so a
-  crash cannot leave it held.
+  crash cannot leave it held. Busy is not an error: `ainews refresh` says a refresh
+  is already running and exits 75 (`EX_TEMPFAIL`); the app stays in its running
+  state until `Refresh.isRunning` is false, then reloads, and asks nothing itself.
+  A source turned on during a refresh is fetched by that refresh's follow-up pass,
+  not by a second refresh.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue. Every source

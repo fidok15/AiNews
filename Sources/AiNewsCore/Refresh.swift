@@ -109,6 +109,16 @@ public enum Refresh {
         return descriptor
     }
 
+    /// Whether a refresh of the database at `path` holds the lock now, in any process.
+    public static func isRunning(_ path: String) -> Bool {
+        do {
+            close(try lock(path))
+            return false
+        } catch {
+            return error is RefreshBusy
+        }
+    }
+
     /// One pass over `adapters`, all of them on when it starts.
     private static func pass(
         store: Store,
