@@ -176,7 +176,7 @@ private func items(_ name: String) async throws -> [Item] {
     await #expect(throws: RSSError(source: "openai", status: 503)) {
         try await adapter.fetch(since: .distantPast, http: http, state: nil)
     }
-    #expect(RSSError(source: "openai", status: 503).description == "openai: feed returned HTTP 503")
+    #expect(RSSError(source: "openai", status: 503).description == "the feed answered HTTP 503")
 }
 
 @Test func dropsItemsOlderThanSince() async throws {

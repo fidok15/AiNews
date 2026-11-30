@@ -53,7 +53,7 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
         }
         let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
 
-        #expect(summary == RefreshSummary(sources: [.init(source: "openai", itemCount: 2, error: nil)], removed: 0))
+        #expect(summary == RefreshSummary(sources: [.init(source: "openai", itemCount: 2, error: nil, windowCount: 1)], removed: 0))
         let stored = try await store.items(since: .distantPast)
         #expect(stored.map(\.url) == ["https://example.com/voxtral-3"])
         #expect(stored.first?.clusterID == nil)
@@ -75,7 +75,7 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
         }
         let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
 
-        #expect(summary.sources == [.init(source: "openai", itemCount: 0, error: nil)])
+        #expect(summary.sources == [.init(source: "openai", itemCount: 0, error: nil, windowCount: 0)])
         #expect(try await store.sourceState(for: "openai") == SourceState(
             source: "openai", etag: "\"v1\"", lastModified: "then", lastFetch: now
         ))
@@ -95,8 +95,8 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
         // Results come back in adapter order, whichever finished first.
         #expect(summary.sources.map(\.source) == ["meta", "openai"])
         #expect(summary.sources[0].itemCount == nil)
-        #expect(summary.sources[0].error == "Boom()")
-        #expect(summary.sources[1] == .init(source: "openai", itemCount: 1, error: nil))
+        #expect(summary.sources[0].error == "Boom(); the next refresh retries")
+        #expect(summary.sources[1] == .init(source: "openai", itemCount: 1, error: nil, windowCount: 1))
         #expect(try await store.items(since: .distantPast).count == 1)
         #expect(try await store.sourceState(for: "meta") == before)
         #expect(try await store.sourceState(for: "openai")?.lastFetch == now)
@@ -209,4 +209,41 @@ private actor Recorder: HTTPClient {
         #expect(stored.first?.extra["hn_url"] == nil)
         #expect(stored.first?.extra["lobsters_url"] == nil)
     }
+}
+
+@Test func aSourceWithNothingInTheWindowSaysSoInsteadOfLookingHealthy() async throws {
+    try await withStore { store in
+        // Answers, but only with posts older than the window, as Meta AI's listing does.
+        let stale = FakeAdapter(source: "meta_ai") { _, _ in FetchResult(items: []) }
+        let fresh = FakeAdapter(source: "openai") { _, _ in
+            FetchResult(items: [news("Voxtral 3", url: "https://example.com/voxtral-3", source: "openai")])
+        }
+        // A community whose only story links to a publisher's row: still a healthy source.
+        let community = FakeAdapter(source: "hackernews") { _, _ in
+            var story = news("Voxtral 3", url: "https://example.com/voxtral-3", source: "hackernews")
+            story.extra["hn_url"] = "https://news.ycombinator.com/item?id=1"
+            return FetchResult(items: [story])
+        }
+        let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [stale, fresh, community], now: now)
+
+        #expect(summary.sources.map(\.windowCount) == [0, 1, 1])
+        #expect(summary.sources.map(\.outcome) == ["no posts in the last 30 days", "1 item", "1 item"])
+    }
+}
+
+@Test func errorsReachTheUserAsOnePlainLine() {
+    #expect(Refresh.reason(URLError(.timedOut)) == "the request timed out")
+    // What URLSession throws carries the URL, which must not show.
+    let url = "https://export.arxiv.org/api/query?id_list=2611.00001,2611.00002"
+    let dump = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [
+        NSURLErrorFailingURLErrorKey: URL(string: url)!, NSLocalizedDescriptionKey: "The request timed out.",
+    ])
+    #expect(Refresh.reason(dump) == "the request timed out")
+    let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet, userInfo: [
+        NSURLErrorFailingURLErrorKey: URL(string: url)!, NSLocalizedDescriptionKey: "The Internet connection appears to be offline.",
+    ])
+    #expect(Refresh.reason(offline) == "there is no internet connection")
+    #expect(Refresh.reason(RSSError(source: "openai", status: 503)) == "the feed answered HTTP 503")
+    #expect(Refresh.reason(NSError(domain: XMLParser.errorDomain, code: 4)) == "the answer could not be read")
+    #expect(Refresh.reason(Boom()) == "Boom()")
 }

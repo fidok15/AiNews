@@ -11,7 +11,7 @@ enum ArxivCategories {
     /// Categories for `ids` (arXiv ids such as "2611.34923"), as "cs.CV cs.LG", primary
     /// first. An id arXiv answered for without an entry gets "", so it is not asked again.
     /// Never throws: ids of a batch that failed are missing from `found` and `error` says
-    /// why, so the caller keeps what it has and asks again on the next refresh.
+    /// why in one line (`Refresh.reason`), so the caller keeps what it has and asks again on the next refresh.
     static func fetch(
         ids: [String], http: HTTPClient, spacing: Duration = spacing
     ) async -> (found: [String: String], error: String?) {
@@ -27,11 +27,11 @@ enum ArxivCategories {
             ]
             do {
                 let response = try await http.get(components.url!)
-                guard response.status == 200 else { throw URLError(.badServerResponse) }
+                guard response.status == 200 else { throw ScrapeError("arXiv answered HTTP \(response.status)") }
                 let parsed = try parse(response.body)
                 for id in batch { found[id] = parsed[id] ?? "" }
             } catch let failure {
-                error = "\(failure)"
+                error = Refresh.reason(failure)
             }
         }
         return (found, error)

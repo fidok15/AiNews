@@ -49,12 +49,12 @@ public struct GitHubTrendingAdapter: SourceAdapter {
         var position: [String: Int] = [:]
         for (period, page) in zip(periods, pages) {
             guard page.status == 200 else {
-                throw ScrapeError("github_trending: \(period.rawValue) page returned HTTP \(page.status)")
+                throw ScrapeError("the \(period.rawValue) page answered HTTP \(page.status)")
             }
             let repos = Self.repos(html: String(decoding: page.body, as: UTF8.self))
             guard !repos.isEmpty else {
                 throw ScrapeError(
-                    "github_trending: no repositories found on the \(period.rawValue) page; its layout probably changed")
+                    "no repositories found on the \(period.rawValue) page; its layout probably changed")
             }
             for repo in repos {
                 if position[repo.name] == nil {

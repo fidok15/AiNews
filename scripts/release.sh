@@ -62,11 +62,18 @@ EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 # Ad-hoc signatures (no Developer ID): the nested CLI first, then the bundle that seals it.
+# Extended attributes (com.apple.provenance and the like) are not part of the app: cleared
+# first, and the archive below leaves them out, so the zip holds no AppleDouble "._" files.
+xattr -cr "$app"
 codesign --force --sign - --identifier "$bundle_id.cli" "$app/Contents/MacOS/ainews"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
-(cd dist && ditto -c -k --keepParent AiNews.app AiNews.zip && shasum -a 256 AiNews.zip > AiNews.zip.sha256)
+(cd dist && ditto -c -k --norsrc --noextattr --keepParent AiNews.app AiNews.zip && shasum -a 256 AiNews.zip > AiNews.zip.sha256)
+# Whoever unpacks by hand uses unzip, not ditto: the signature must hold after that too.
+unzip -q dist/AiNews.zip -d dist/unzip-check
+codesign --verify --deep --strict dist/unzip-check/AiNews.app
+rm -rf dist/unzip-check
 sha=$(cut -d' ' -f1 dist/AiNews.zip.sha256)
 
 sed -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" \

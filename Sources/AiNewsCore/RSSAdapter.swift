@@ -5,7 +5,7 @@ public struct RSSError: Error, Equatable, CustomStringConvertible {
     public var source: String
     public var status: Int
 
-    public var description: String { "\(source): feed returned HTTP \(status)" }
+    public var description: String { "the feed answered HTTP \(status)" }
 }
 
 /// A blog, publication or community read from its RSS 2.0 or Atom feed.
