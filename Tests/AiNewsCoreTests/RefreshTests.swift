@@ -154,3 +154,57 @@ private func news(_ title: String, url: String, source: String, ageDays: Double 
     #expect(Refresh.isDue(oldestLastFetch: now.addingTimeInterval(-3600), minimumAge: Constants.backgroundRefreshInterval, now: now))
     #expect(!Refresh.isDue(oldestLastFetch: now.addingTimeInterval(-60), minimumAge: Constants.openRefreshMinimumAge, now: now))
 }
+
+/// Records every request and answers each with a 404, so a real adapter fails fast.
+private actor Recorder: HTTPClient {
+    var urls: [URL] = []
+    func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+        urls.append(url)
+        return HTTPResponse(status: 404)
+    }
+}
+
+@Test func aSourceThatIsOffIsNotRequestedAndNeitherIsArxiv() async throws {
+    try await withStore { store in
+        // A stored paper without categories: with papers on, the refresh asks arXiv for them.
+        try await store.upsert([Item(
+            id: Item.makeID(canonicalKey: "2401.00001"), kind: .paper, source: "hf_papers", title: "A paper",
+            url: "https://huggingface.co/papers/2401.00001", publishedAt: now.addingTimeInterval(-day),
+            extra: ["arxiv_id": "2401.00001"], fetchedAt: now
+        )])
+        try await store.setEnabled(false, source: "hf_papers")
+        try await store.setEnabled(false, source: "github_trending")
+        let http = Recorder()
+        let other = FakeAdapter(source: "openai") { _, _ in FetchResult(items: []) }
+        let summary = try await Refresh.run(
+            store: store, http: http, adapters: [HFPapersAdapter(now: { now }), GitHubTrendingAdapter(), other], now: now
+        )
+        #expect(await http.urls.isEmpty)
+        #expect(summary.sources.map(\.source) == ["openai"])
+        #expect(try await store.sourceState(for: "hf_papers") == nil)
+
+        // On again, the same refresh requests Hugging Face and arXiv.
+        try await store.setEnabled(true, source: "hf_papers")
+        _ = try await Refresh.run(store: store, http: http, adapters: [HFPapersAdapter(now: { now }), GitHubTrendingAdapter()], now: now)
+        let hosts = Set(await http.urls.compactMap(\.host))
+        #expect(hosts == ["huggingface.co", "export.arxiv.org"], "\(hosts)")
+    }
+}
+
+@Test func refreshNeverStoresANonWebURL() async throws {
+    try await withStore { store in
+        let adapter = FakeAdapter(source: "openai") { _, _ in
+            var story = news("Story", url: "https://example.com/story", source: "openai")
+            story.extra["hn_url"] = "x-myapp://run"
+            return FetchResult(items: [
+                news("Local file", url: "file:///Applications/Calculator.app", source: "openai"),
+                news("Share", url: "smb://server/share", source: "openai"),
+                story,
+            ], etag: nil, lastModified: nil)
+        }
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        let stored = try await store.items(since: .distantPast)
+        #expect(stored.map(\.url) == ["https://example.com/story"])
+        #expect(stored.first?.extra["hn_url"] == nil)
+    }
+}

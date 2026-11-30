@@ -1,24 +1,39 @@
+import AppKit
 import AiNewsCore
+import Combine
 import Foundation
 import Testing
 @testable import AiNewsBar
 
-/// Glass has no fixed ground, so text is checked where it is hardest to read: over the
-/// wallpaper that works against it (white under dark glass, black under light), and on the
-/// solid ground of Reduce Transparency.
-@Test func textPassesContrastOnGlassAndOnTheSolidGround() {
+/// Text is the system's label colours on the system's glass, so its contrast is the
+/// system's to keep. The chips are the colours made here: they are checked on
+/// `Theme.solid`, a fixed test input standing for the ground the glass becomes under
+/// Reduce Transparency and Increase Contrast. Nothing is rendered here.
+@Test func chipsPassContrastOnTheSolidGround() {
     for theme in [Theme.dark, .light] {
-        for ground in [theme.hardestGround, theme.solid] {
-            #expect(theme.ink.contrast(ground) >= 4.5)
-            #expect(ground.under(theme.ink, theme.dim).contrast(ground) >= 4.5)
-            for tint in Tint.all {
-                let chip = ground.under(tint, theme.chipFill)
-                #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
-            }
+        for tint in Tint.all {
+            let chip = theme.solid.under(tint, theme.chipFill)
+            #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
         }
-        #expect(theme.onAccent.contrast(theme.accent) >= 4.5)
-        #expect(theme.onCapsule.contrast(theme.capsule) >= 4.5)
     }
+}
+
+@MainActor @Test func topicsFilterPapersAndClear() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.select(Tab.papers)
+    let all = model.entries
+    #expect(all.allSatisfy { $0.item.topics.count <= Topic.maximumLabels })
+    let topic = try #require(all.flatMap(\.item.topics).first { topic in all.contains { !$0.item.topics.contains(topic) } })
+    // The filtered list is the store's top of the period within the topic, ranked from 1.
+    await model.filter(topic: topic)
+    #expect(!model.entries.isEmpty && model.entries.allSatisfy { $0.item.topics.contains(topic) })
+    #expect(model.entries.map(\.rank) == Array(1...model.entries.count))
+    #expect(model.entries.map(\.id) == (try await model.store?.papers(period: .weekly, topic: topic).map(\.id)))
+    // The same topic again clears the filter.
+    await model.filter(topic: topic)
+    #expect(model.entries.map(\.id) == all.map(\.id))
 }
 
 @MainActor @Test func agesAreShort() {
@@ -82,4 +97,97 @@ import Testing
     #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
     model.pose(tab: .news, failing: ["openai"])
     #expect(model.statusText == "1 source failed")
+}
+
+/// A second topic picked while a reload is still asking the store must not leave rows of
+/// the first topic under the second one's banner, in any period, at any moment.
+@MainActor @Test func papersNeverShowAnotherTopicThanTheOnePicked() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    // Daily is the first period a reload asks for: a paper there has `first` and lacks `second`.
+    let paper = try #require(model.papers[.daily]?.first { !$0.topics.isEmpty })
+    let first = paper.topics[0]
+    let second = try #require(Topic.allCases.first { !paper.topics.contains($0) })
+
+    // Every list the model publishes is checked against the topic it shows at that moment.
+    nonisolated(unsafe) var mixed = false
+    let watch = model.$papers.sink { papers in
+        MainActor.assumeIsolated {
+            guard let topic = model.topic else { return }
+            if papers.values.joined().contains(where: { !$0.topics.contains(topic) }) { mixed = true }
+        }
+    }
+    // The second pick lands after 0, 1, 2... of the first reload's questions to the store:
+    // each wait here is one round trip to the same actor the reload is queued on.
+    for answered in 0..<14 {
+        await model.filter(topic: nil)
+        let picking = Task { await model.filter(topic: first) }
+        await Task.yield()
+        for _ in 0..<answered { _ = try await store.saved() }
+        if model.topic != second { await model.filter(topic: second) }
+        await picking.value
+    }
+    watch.cancel()
+    #expect(!mixed)
+}
+
+@MainActor @Test func aFirstRefreshWhereEverySourceFailsSaysSo() async {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .news, failing: model.sources.map(\.id), neverFetched: true)
+    #expect(model.lastUpdated == nil)
+    #expect(model.statusText == "\(Adapters.all.count) sources failed")
+    #expect(model.statusColour == .orange)
+}
+
+@MainActor @Test func aSourceThatIsOffLeavesTheListsAndIsNotCountedAsFailed() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let pinned = try #require(model.saved.first { $0.kind == .news })
+    let source = pinned.source
+    await model.setEnabled(false, source: source)
+
+    // Its rows leave News, also as another source of a story; a pinned one stays in Saved.
+    let rows = Period.allCases.flatMap { (model.news[$0] ?? []).flatMap(\.rows) }
+    #expect(!rows.contains { $0.item.source == source || $0.others.contains { $0.source == source } })
+    #expect(model.saved.contains { $0.id == pinned.id })
+    #expect(model.sources.first { $0.id == source }.map(model.statusLine) == "\(Fmt.sourceName(source)): off")
+    // A failure of a source that is off is not a failure.
+    model.pose(tab: .news, failing: [source])
+    #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
+
+    // Every source off: the lists say so and where to turn them on.
+    for line in model.sources { await model.setEnabled(false, source: line.id) }
+    model.select(Tab.papers)
+    #expect(model.entries.isEmpty)
+    #expect(model.emptyText == "Every source is off.\nTurn sources on in the gear menu.")
+    #expect(model.statusText == "All sources off")
+}
+
+/// A right click or a control-click on the menu bar icon opens the Quit menu; a plain left
+/// click opens the popover.
+@MainActor @Test func rightClickOrControlClickWantsTheMenu() {
+    func click(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+    }
+    #expect(AppDelegate.wantsMenu(click(.rightMouseUp)))
+    #expect(AppDelegate.wantsMenu(click(.leftMouseUp, .control)))
+    #expect(!AppDelegate.wantsMenu(click(.leftMouseUp)))
+    #expect(!AppDelegate.wantsMenu(nil))
+}
+
+@MainActor @Test func onlyWebLinksAreOpened() {
+    var opened: [URL] = []
+    let open: (URL) -> Bool = { opened.append($0); return true }
+    for bad in ["file:///Applications/Calculator.app", "x-myapp://run?cmd=1", "smb://server/share", "https://", nil] {
+        #expect(!AppModel.openWeb(bad, open: open))
+    }
+    #expect(AppModel.openWeb("http://example.com/a", open: open))
+    #expect(AppModel.openWeb("HTTPS://example.com/b", open: open))
+    #expect(opened.map(\.absoluteString) == ["http://example.com/a", "HTTPS://example.com/b"])
 }

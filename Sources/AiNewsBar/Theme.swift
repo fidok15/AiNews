@@ -30,59 +30,20 @@ struct Hex: Equatable, Sendable, ExpressibleByIntegerLiteral {
     }
 }
 
-/// The glass palette. The ground is not a colour: it is the system material with a veil
-/// over it, so the desktop shows through. Text is the ink at full strength or dimmed.
+/// What is left of the palette. The ground is the popover's own Liquid Glass and text is
+/// the system's vibrant label colours, so the only colours made here are the chips': a
+/// chip is its tint at `chipFill` over the ground, lettered in the tint pulled towards the
+/// ink by `chipInk`.
 struct Theme: Equatable, Sendable {
-    /// Text. Secondary text is the ink at `dim`.
     let ink: Hex
-    let dim: Double
-    /// Laid over the system material so text passes contrast on any wallpaper.
-    let veil: Hex
-    let veilOpacity: Double
-    /// What the system material is taken to be where it cannot be had: in offscreen
-    /// renders and in the contrast test.
-    let material: Hex
-    let materialOpacity: Double
-    /// The wallpaper that is hardest on the text: white under dark glass, black under light.
-    let hardestWallpaper: Hex
-    /// The whole ground when Reduce Transparency is on.
+    /// What the glass comes to under Reduce Transparency or Increase Contrast, and the
+    /// ground the chips are checked against. Offscreen renders paint it too.
     let solid: Hex
-    /// Selection: the filled tab. `onAccent` is the text on it.
-    let accent: Hex
-    let onAccent: Hex
-    /// The app mark, a pinned pin, the keyboard outline.
-    let tint: Hex
-    /// The selected period and the text on it.
-    let capsule: Hex
-    let onCapsule: Hex
-    /// Status dots.
-    let ok: Hex
-    let warn: Hex
-    /// A chip is its tint at `chipFill` over the ground, lettered in the tint pulled
-    /// towards the ink by `chipInk`.
     let chipFill: Double
     let chipInk: Double
 
-    static let dark = Theme(
-        ink: 0xFFFFFF, dim: 0.66, veil: 0x000000, veilOpacity: 0.35,
-        material: 0x282828, materialOpacity: 0.62, hardestWallpaper: 0xFFFFFF, solid: 0x1E1E1E,
-        accent: 0x1D6FD6, onAccent: 0xFFFFFF, tint: 0x4DA3FF, capsule: 0xF2F2F4, onCapsule: 0x1C1C1E,
-        ok: 0x30D158, warn: 0xFF9F0A, chipFill: 0.25, chipInk: 0.85
-    )
-    static let light = Theme(
-        ink: 0x000000, dim: 0.62, veil: 0xFFFFFF, veilOpacity: 0.35,
-        material: 0xF6F6F6, materialOpacity: 0.72, hardestWallpaper: 0x000000, solid: 0xF2F2F2,
-        accent: 0x1D6FD6, onAccent: 0xFFFFFF, tint: 0x0A60C8, capsule: 0xFFFFFF, onCapsule: 0x1C1C1E,
-        ok: 0x1FA345, warn: 0xD9780A, chipFill: 0.25, chipInk: 0.62
-    )
-
-    var secondary: Color { ink.c.opacity(dim) }
-    var separator: Color { ink.c.opacity(0.12) }
-
-    /// The glass over the wallpaper that is hardest on the text.
-    var hardestGround: Hex {
-        hardestWallpaper.under(material, materialOpacity).under(veil, veilOpacity)
-    }
+    static let dark = Theme(ink: 0xFFFFFF, solid: 0x1E1E1E, chipFill: 0.25, chipInk: 0.85)
+    static let light = Theme(ink: 0x000000, solid: 0xF2F2F2, chipFill: 0.25, chipInk: 0.62)
 
     func chipText(_ tint: Hex) -> Hex { tint.under(ink, chipInk) }
 }
@@ -106,15 +67,15 @@ enum Tint {
 
     static func source(_ source: String) -> Hex { sources[source] ?? neutral }
     static func language(_ language: String) -> Hex { languages[language] ?? neutral }
-    static var all: [Hex] { Array(sources.values) + Array(languages.values) + [neutral] }
+
+    /// A topic keeps one tint, picked from the key itself so new topics need no entry here.
+    private static let topics: [Hex] = [0x5B6CF0, 0x19A37F, 0xE5484D, 0xD9A400, 0x9B6BE8, 0x1E9BF0, 0xC8704F]
+    static func topic(_ key: String) -> Hex { topics[key.unicodeScalars.reduce(0) { $0 + Int($1.value) } % topics.count] }
+    static var all: [Hex] { Array(sources.values) + Array(languages.values) + topics + [neutral] }
 }
 
 private struct ThemeKey: EnvironmentKey {
     static let defaultValue = Theme.dark
-}
-
-private struct StandInKey: EnvironmentKey {
-    static let defaultValue = false
 }
 
 extension EnvironmentValues {
@@ -123,34 +84,30 @@ extension EnvironmentValues {
         set { self[ThemeKey.self] = newValue }
     }
 
-    /// True in offscreen renders, where materials and glass do not draw: flat stand-ins
-    /// are used instead.
-    var standIn: Bool {
-        get { self[StandInKey.self] }
-        set { self[StandInKey.self] = newValue }
-    }
 }
 
-/// The type scale, by role. The system font throughout. Views ask for a role, never a size.
+/// The type scale, by role: the system's text styles for macOS, so sizes, tracking and
+/// line heights are Apple's. Views ask for a role, never a size.
 @MainActor
 enum Face {
-    static let appName = Font.system(size: 20.5, weight: .bold)
-    static let title = Font.system(size: 15, weight: .semibold)   // row titles
-    static let body = Font.system(size: 12.5)                       // descriptions, abstracts
-    static let meta = Font.system(size: 12)                         // the line under a title
-    static let number = Font.system(size: 12, weight: .semibold).monospacedDigit()
-    static let rank = Font.system(size: 13, weight: .semibold).monospacedDigit()
-    static let chip = Font.system(size: 11, weight: .medium)
-    static let segment = Font.system(size: 12.5, weight: .medium)   // Daily, Weekly, Monthly
-    static let tab = Font.system(size: 13, weight: .medium)
-    static let footer = Font.system(size: 10.5)
-    static let icon = Font.system(size: 13, weight: .medium)        // pin, gear, refresh
+    static let appName = Font.title2.bold()                 // 17
+    static let title = Font.title3.weight(.semibold)        // 15, row titles
+    static let body = Font.callout                          // 12, descriptions, abstracts
+    static let meta = Font.callout                          // the line under a title
+    static let number = Font.callout.weight(.semibold).monospacedDigit()
+    static let rank = Font.body.weight(.semibold).monospacedDigit()
+    static let chip = Font.subheadline.weight(.medium)      // 11
+    static let footer = Font.footnote                      // 10
+    static let icon = Font.body.weight(.medium)             // the pin
+    /// Small glyphs inside a line of facts: the symbol takes the weight of the text.
+    static let glyph = Font.caption2.weight(.semibold)
 }
 
 /// Every animation, by what it is for.
 @MainActor
 enum Motion {
-    /// The selected capsule sliding between tabs and periods, and the list following it.
+    /// The list following the tab and the period. The controls themselves are the
+    /// system's and move on their own.
     static let tab = Animation.spring(response: 0.38, dampingFraction: 0.82)
     static let period = Animation.spring(response: 0.38, dampingFraction: 0.82)
     static let reload = Animation.spring(response: 0.5, dampingFraction: 0.85)
@@ -163,8 +120,9 @@ enum Motion {
     static let scroll = Animation.easeOut(duration: 0.2)
     /// The cross-fade that replaces movement under Reduce Motion, and short fades elsewhere.
     static let fade = Animation.easeOut(duration: 0.2)
-    static let spin = Animation.linear(duration: 0.9).repeatForever(autoreverses: false)
     static let pulse = Animation.easeOut(duration: 1.1).repeatForever(autoreverses: false)
+    /// Reduce Motion, for the model, which has no view environment to read it from.
+    @MainActor static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Opening the popover: header, tabs, then the rows from the top, then the footer.
     static func entrance(step: Int) -> Animation {
@@ -172,11 +130,9 @@ enum Motion {
     }
 }
 
-/// Fixed geometry of the popover.
+/// Fixed geometry of the popover. Control sizes are the system's and are not set here.
 enum Layout {
     static let popover = CGSize(width: 420, height: 640)
-    static let header: CGFloat = 54
-    static let footer: CGFloat = 30
     /// Left and right edge of text.
     static let margin: CGFloat = 16
     /// How far a row's highlight sits inside the popover's edge.
@@ -187,58 +143,16 @@ enum Layout {
 /// Command Line Tools the property wrapper is still there; this name reaches it.
 typealias Stored = SwiftUI.State
 
-// MARK: Glass
+// MARK: Shapes
 
-/// The popover's ground: the system material with the veil over it. Solid when Reduce
-/// Transparency is on. In offscreen renders a flat colour stands in for the material.
-struct Ground: View {
-    @Environment(\.theme) private var t
-    @Environment(\.standIn) private var standIn
-    @Environment(\.accessibilityReduceTransparency) private var solid
-
-    var body: some View {
-        if solid {
-            t.solid.c
-        } else {
-            ZStack {
-                if standIn { t.material.c.opacity(t.materialOpacity) } else { Material() }
-                t.veil.c.opacity(t.veilOpacity)
-            }
-        }
-    }
-
-    private struct Material: NSViewRepresentable {
-        func makeNSView(context: Context) -> NSVisualEffectView {
-            let view = NSVisualEffectView()
-            view.material = .popover
-            view.blendingMode = .behindWindow
-            view.state = .active
-            return view
-        }
-
-        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-    }
+/// Corners that share a centre with the popover's where the system knows its shape, and
+/// never fall under `minimum`.
+func concentric(_ minimum: CGFloat) -> ConcentricRectangle {
+    ConcentricRectangle(corners: .concentric(minimum: .fixed(minimum)), isUniform: true)
 }
 
-/// A control bar (the period switch, the tabs): Liquid Glass where the system has it,
-/// a faint fill of the ink elsewhere.
-struct GlassBar<S: Shape>: ViewModifier {
-    let shape: S
-    @Environment(\.theme) private var t
-    @Environment(\.standIn) private var standIn
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26, *), !standIn {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(shape.fill(t.ink.c.opacity(0.09)))
-                .overlay(shape.stroke(t.ink.c.opacity(0.08), lineWidth: 1))
-        }
-    }
-}
-
-/// The small scale response of anything that is pressed.
+/// The press response of the links inside a row. They are content, so they get no glass;
+/// the controls above the list use the system's glass styles.
 struct Press: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

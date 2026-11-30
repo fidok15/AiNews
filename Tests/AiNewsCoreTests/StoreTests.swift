@@ -299,3 +299,32 @@ private func community(points: Int, comments: Int) -> Item {
         #expect(try await store.item(id: item("p").id)?.extra == ["authors": "A"])
     }
 }
+
+@Test func aSourceThatIsOffLeavesTheViewsButStaysSavedAndPersists() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    let paper = item("p"), pinned = item("q", saved: true), post = item("n", kind: .news, score: nil)
+    let repo = Item(
+        id: Item.makeID(canonicalKey: "r"), kind: .repo, source: "github_trending", title: "o/r",
+        url: "https://github.com/o/r", publishedAt: now, score: 5, extra: ["stars_weekly": "3"], fetchedAt: now
+    )
+    try await store.upsert([paper, pinned, post, repo])
+    try await store.setEnabled(false, source: "hf_papers")
+    try await store.setEnabled(false, source: "openai")
+    try await store.setEnabled(false, source: "openai")
+
+    // A restart keeps the choice.
+    store = try Store(path: path)
+    #expect(try await store.disabledSources() == ["hf_papers", "openai"])
+    #expect(try await store.papers(period: .weekly, now: now).isEmpty)
+    #expect(try await store.news(period: .weekly, now: now).isEmpty)
+    #expect(try await store.repos(period: .weekly, now: now).map(\.id) == [repo.id])
+    #expect(try await store.saved().map(\.id) == [pinned.id])
+    // Nothing is deleted: on again, the stored items are back.
+    #expect(try await store.items(since: .distantPast).count == 4)
+    try await store.setEnabled(true, source: "hf_papers")
+    #expect(try await store.disabledSources() == ["openai"])
+    #expect(Set(try await store.papers(period: .weekly, now: now).map(\.id)) == [paper.id, pinned.id])
+}

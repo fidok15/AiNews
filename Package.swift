@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AiNews",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "AiNewsCore", targets: ["AiNewsCore"]),
         .executable(name: "ainews", targets: ["ainews"]),

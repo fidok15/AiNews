@@ -26,12 +26,14 @@ enum Tab: Int, CaseIterable, Identifiable {
     var hasPeriod: Bool { self != .saved }
 }
 
-/// One source in the status list: when it last answered, and why it failed if it did.
+/// One source in the status list: whether it is on, when it last answered, and why it
+/// failed if it did.
 struct SourceLine: Identifiable, Equatable {
     let id: String
     let name: String
     let lastFetch: Date?
     let error: String?
+    var enabled = true
 }
 
 /// A headline, with the other items that carry the same story.
@@ -61,6 +63,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
 
+    /// Papers shows only this topic while it is set: the top of each period within it.
+    @Published private(set) var topic: Topic?
     @Published var cursorID: String?
     /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
@@ -69,7 +73,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var developed = false
     @Published var errorText: String?
-    @Published private(set) var pinPulse = 0
     @Published private(set) var isOpen = false
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
@@ -79,6 +82,8 @@ final class AppModel: ObservableObject {
     private var demoFetched = Date().addingTimeInterval(-12 * 60)
 
     private var clusters: [String: [Item]] = [:]
+    /// Counts reloads, so one that a newer reload overtook publishes nothing.
+    private var reloads = 0
 
     init(demo: Bool) {
         self.demo = demo
@@ -114,27 +119,35 @@ final class AppModel: ObservableObject {
 
     func reload(animated: Bool = true) async {
         guard let store else { return }
+        // The topic is read once: every period is asked for the same one, whatever is
+        // picked while the store answers.
+        reloads += 1
+        let (reload, topic) = (reloads, topic)
         do {
             let now = Date()
             let all = try await store.items(since: Constants.windowStart(now: now))
             var papers: [Period: [Item]] = [:], repos: [Period: [Item]] = [:], news: [Period: [Item]] = [:]
             for period in Period.allCases {
-                papers[period] = try await store.papers(period: period, now: now)
+                papers[period] = try await store.papers(period: period, topic: topic, now: now)
                 repos[period] = try await store.repos(period: period, now: now)
                 news[period] = try await store.news(period: period, now: now)
             }
             let pinned = try await store.saved()
+            let off = try await store.disabledSources()
             var lines: [SourceLine] = []
             for adapter in Adapters.all {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
                 lines.append(SourceLine(
                     id: adapter.source, name: Fmt.sourceName(adapter.source),
-                    lastFetch: fetched, error: failures[adapter.source]
+                    lastFetch: fetched, error: failures[adapter.source], enabled: !off.contains(adapter.source)
                 ))
             }
+            // A newer reload has started, with the topic as it is now: this one is obsolete.
+            guard reload == reloads else { return }
             withAnimation(animated ? Motion.reload : nil) {
                 self.now = now
-                clusters = Dictionary(grouping: all.filter { $0.clusterID != nil }, by: { $0.clusterID ?? "" })
+                // A source that is off is not among a story's other sources either.
+                clusters = Dictionary(grouping: all.filter { $0.clusterID != nil && !off.contains($0.source) }, by: { $0.clusterID ?? "" })
                     .mapValues { $0.sorted { $0.publishedAt < $1.publishedAt } }
                 self.papers = papers
                 self.repos = repos
@@ -182,7 +195,11 @@ final class AppModel: ObservableObject {
 
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
-        tab == .papers ? papers[period] ?? [] : tab == .github ? repos[period] ?? [] : []
+        switch tab {
+        case .papers: papers[period] ?? []
+        case .github: repos[period] ?? []
+        case .news, .saved: []
+        }
     }
 
     /// Rows in keyboard order for the current tab.
@@ -216,9 +233,24 @@ final class AppModel: ObservableObject {
         Int(item.extra["stars_\(period.rawValue)"] ?? "")
     }
 
-    /// When any source last answered.
-    var lastUpdated: Date? { sources.compactMap(\.lastFetch).max() }
-    var failedSources: [SourceLine] { sources.filter { $0.error != nil } }
+    /// The sources that are on. One that is off is neither fetched nor counted as failed.
+    var enabledSources: [SourceLine] { sources.filter(\.enabled) }
+    /// When any source that is on last answered.
+    var lastUpdated: Date? { enabledSources.compactMap(\.lastFetch).max() }
+    var failedSources: [SourceLine] { enabledSources.filter { $0.error != nil } }
+
+    /// Turns a source on or off for the app and the CLI alike. On fetches it right away
+    /// (the days it missed, by its last fetch); off only takes its items out of the lists.
+    func setEnabled(_ enabled: Bool, source: String) async {
+        guard let store else { return }
+        do {
+            try await store.setEnabled(enabled, source: source)
+        } catch {
+            errorText = "Could not turn \(Fmt.sourceName(source)) \(enabled ? "on" : "off") (\(error)). Try again."
+            return
+        }
+        if enabled, !refreshing { await refresh() } else { await reload() }
+    }
 
     // MARK: Navigation
 
@@ -234,19 +266,30 @@ final class AppModel: ObservableObject {
         withAnimation(Motion.period) { self.period = period }
     }
 
+    /// Filters Papers to a topic; the same topic again, or nil, clears the filter.
+    func filter(topic key: Topic?) async {
+        cursorID = nil
+        topic = key == topic ? nil : key
+        await reload()
+    }
+
     /// Unfolds a row in place, or folds it back.
     func toggleExpanded(_ id: String) {
-        withAnimation(Motion.unfold) {
+        withAnimation(Motion.calm ? Motion.fade : Motion.unfold) {
             if expanded.remove(id) == nil { expanded.insert(id) }
         }
     }
 
-    func openURL(_ item: Item) {
-        if let url = URL(string: item.url) { NSWorkspace.shared.open(url) }
-    }
+    func openURL(_ item: Item) { Self.openWeb(item.url) }
 
-    func openDiscussion(_ item: Item) {
-        if let url = item.discussionURL.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+    func openDiscussion(_ item: Item) { Self.openWeb(item.discussionURL) }
+
+    /// The only way remote text reaches `NSWorkspace`: http or https with a host, nothing
+    /// else, so a feed cannot make a click open a file, mount a share or call another app.
+    @discardableResult
+    static func openWeb(_ raw: String?, open: (URL) -> Bool = NSWorkspace.shared.open) -> Bool {
+        guard let raw, Canonical.isWebURL(raw), let url = URL(string: raw) else { return false }
+        return open(url)
     }
 
     // MARK: Popover lifecycle
@@ -307,7 +350,7 @@ final class AppModel: ObservableObject {
             summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        if failures.count == summary.sources.count {
+        if !summary.sources.isEmpty, failures.count == summary.sources.count {
             errorText = "No source answered. Check the connection, then try Refresh again."
         }
     }
@@ -320,8 +363,10 @@ final class AppModel: ObservableObject {
         // A source that always fails never gets a last fetch; the attempt time stops it
         // from triggering a refresh on every open.
         guard let store, !demo, Date().timeIntervalSince(lastAttempt) >= minimumAge else { return }
-        var oldest: Date? = .distantFuture
-        for adapter in Adapters.all {
+        let off = (try? await store.disabledSources()) ?? []
+        // Every source off: nothing is due.
+        var oldest: Date? = off.count < Adapters.all.count ? .distantFuture : Date()
+        for adapter in Adapters.all where !off.contains(adapter.source) {
             let fetched = try? await store.sourceState(for: adapter.source)?.lastFetch
             oldest = fetched.flatMap { fetched in oldest.map { min($0, fetched) } }
         }
@@ -337,7 +382,6 @@ final class AppModel: ObservableObject {
             if pin {
                 savedIDs.insert(item.id)
                 saved = (saved + [item]).sorted { $0.publishedAt > $1.publishedAt }
-                pinPulse += 1
             } else {
                 savedIDs.remove(item.id)
                 saved.removeAll { $0.id == item.id }
@@ -357,10 +401,13 @@ final class AppModel: ObservableObject {
 
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
     /// space unfolds a row, D, W and M pick the period, R refreshes, escape folds
-    /// everything back.
-    func handle(_ press: KeyPress) -> Bool {
+    /// everything back, then clears the topic filter.
+    func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
+
+    /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
+    func handle(key: KeyEquivalent, characters: String) -> Bool {
         let current = cursorList.first { $0.id == cursorID }
-        switch press.key {
+        switch key {
         case .downArrow: moveCursor(1)
         case .upArrow: moveCursor(-1)
         case .rightArrow: if let next = Tab(rawValue: tab.rawValue + 1) { select(next) }
@@ -368,10 +415,16 @@ final class AppModel: ObservableObject {
         case .return: if let current { openURL(current) }
         case .space: if let current { toggleExpanded(current.id) }
         case .escape:
-            guard !expanded.isEmpty else { return false }
-            withAnimation(Motion.unfold) { expanded = [] }
+            if !expanded.isEmpty {
+                withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
+            } else if tab == .papers, topic != nil {
+                Task { await filter(topic: nil) }
+            } else {
+                // Nothing to fold back: the popover takes escape and closes.
+                return false
+            }
         default:
-            switch press.characters {
+            switch characters {
             case "p": if let current { togglePin(current) }
             case "r": Task { await refresh() }
             case "d" where tab.hasPeriod: select(Period.daily)
@@ -394,7 +447,8 @@ final class AppModel: ObservableObject {
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(
-        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = []
+        tab: Tab, period: Period = .weekly, cursor: String? = nil, expanded: Set<String> = [], failing: [String] = [],
+        neverFetched: Bool = false
     ) {
         self.tab = tab
         self.period = period
@@ -403,7 +457,10 @@ final class AppModel: ObservableObject {
         developed = true
         isOpen = true
         sources = sources.map {
-            SourceLine(id: $0.id, name: $0.name, lastFetch: $0.lastFetch, error: failing.contains($0.id) ? "no answer" : nil)
+            SourceLine(
+                id: $0.id, name: $0.name, lastFetch: neverFetched ? nil : $0.lastFetch,
+                error: failing.contains($0.id) ? "no answer" : nil, enabled: $0.enabled
+            )
         }
     }
 }

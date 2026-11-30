@@ -10,7 +10,8 @@ public struct RefreshSummary: Sendable, Equatable {
         public var error: String?
     }
 
-    /// One entry per adapter, in the order the adapters were given.
+    /// One entry per adapter that is on, in the order the adapters were given. A source the
+    /// user turned off has no entry: it was not requested.
     public var sources: [SourceResult]
     /// Unsaved items deleted because they fell out of the window.
     public var removed: Int
@@ -24,6 +25,9 @@ public enum Refresh {
     /// Fetches every adapter concurrently, stores what they return, cleans up, labels the
     /// papers, reclusters.
     ///
+    /// Sources in `Store.disabledSources()` are left out before anything is requested, and
+    /// with Hugging Face Papers off the arXiv categories lookup does not run either.
+    ///
     /// A source that fails is recorded in the summary and skipped: the other sources are
     /// unaffected and its `source_state` row is left as it was. Only a store failure during
     /// cleanup or reclustering throws.
@@ -35,6 +39,8 @@ public enum Refresh {
     ) async throws -> RefreshSummary {
         // Rounded down to the start of its UTC day; cleanup below uses the same cutoff.
         let since = Constants.windowStart(now: now)
+        let off = try await store.disabledSources()
+        let adapters = adapters.filter { !off.contains($0.source) }
         let sources = await withTaskGroup(of: (Int, RefreshSummary.SourceResult).self) { group in
             for (index, adapter) in adapters.enumerated() {
                 group.addTask {
@@ -42,7 +48,7 @@ public enum Refresh {
                     do {
                         let state = try await store.sourceState(for: source)
                         let result = try await adapter.fetch(since: since, http: http, state: state)
-                        try await store.upsert(result.items.map(Canonical.item))
+                        try await store.upsert(Canonical.items(result.items))
                         try await store.setSourceState(SourceState(
                             source: source, etag: result.etag, lastModified: result.lastModified, lastFetch: now
                         ))
@@ -58,7 +64,8 @@ public enum Refresh {
         }
 
         let removed = try await store.cleanup(now: now)
-        let categoriesError = try await labelPapers(store: store, http: http)
+        // The categories lookup belongs to the papers: no papers come in while they are off.
+        let categoriesError = off.contains(HFPapersAdapter().source) ? nil : try await labelPapers(store: store, http: http)
         let items = try await store.items(since: since)
         let clusters = Dedupe.cluster(items)
         for item in items where item.clusterID != clusters[item.id] {

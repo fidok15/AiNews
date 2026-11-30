@@ -6,12 +6,13 @@ trending on GitHub (all of them, not only AI). The user pins interesting
 items; everything else is a self-cleaning cache.
 
 Status: the core (fetching, storage, dedupe, refresh) and the menu bar app are
-both built. The visual direction is macOS glass, see "UI design".
+both built. The visual direction is Apple's Liquid Glass, see "UI design".
 
 ## Stack
 
-- Swift 6, Swift Package Manager. Only Command Line Tools are installed (no
-  Xcode), so everything must build with `swift build` and no `.xcodeproj`.
+- Swift 6, Swift Package Manager, macOS 27. Only Command Line Tools are
+  installed (no Xcode), so everything must build with `swift build` and no
+  `.xcodeproj`.
 - Zero third-party dependencies. Use Foundation (`URLSession`, `XMLParser`,
   `JSONDecoder`, `NSRegularExpression`) and the system `SQLite3` module.
   Adding a dependency needs the user's approval.
@@ -21,7 +22,8 @@ both built. The visual direction is macOS glass, see "UI design".
     the UI exists (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
-    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`).
+    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
+    skips the sources turned off in the app and lists them as off.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
 
@@ -147,6 +149,15 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
 - `items`: the record above, `id` primary key, `UNIQUE(url)`. A conflict on
   either is handled the same way (rule 2).
 - `source_state(source, etag, last_modified, last_fetch)`: for conditional GET.
+- `disabled_sources(source)`: the sources the user turned off in the gear menu, one
+  row each (`Store.disabledSources`, `Store.setEnabled`). The app and the CLI share it.
+  `Refresh.run` drops these adapters before any request, so a source that is off gets
+  zero requests and has no entry in `RefreshSummary.sources`; with `hf_papers` off the
+  arXiv categories lookup (`Refresh.labelPapers`) does not run either. Papers, News and
+  Repos leave out an off source's items (`source NOT IN disabled_sources`); Saved keeps
+  them and nothing is deleted, so the window cleanup removes them as usual. A merged
+  news row has the company's `source` and follows the company. Turned back on, a source
+  fetches what it missed by its `last_fetch`, as after any gap.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -212,6 +223,8 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   snapshot older than the 30 day window is not shown.
 - Saved: `saved = 1`.
 
+Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
+
 The 30 day window, the list sizes of 10 and the period lengths are named
 constants in one place (`Constants`).
 
@@ -257,6 +270,7 @@ News stands in for all three as the community source.
 - GitHub trending is 3 conditional requests per refresh. When some pages
   answer `304` and others do not, the unchanged ones are requested again in
   full (5 requests at most), because the snapshot is only stored whole.
+- A source the user turned off is not requested at all (`disabled_sources`).
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue.
@@ -289,6 +303,11 @@ shown to miss real duplicates.
 
 ## Conventions
 
+- Every URL from a source is remote text. `Canonical.items`, which every fetch
+  passes through in the refresh, drops an item whose url is not http or https
+  with a host, and drops `hn_url`, `hf_url` or `github_url` when it is not one.
+  The app opens links only through `AppModel.openWeb`, which checks the same
+  rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown.
 - Keep it small: no abstraction with one implementation beyond the two
   protocols above, no config for values that never change.
 - Parsers get a test with a real captured fixture under
@@ -298,48 +317,95 @@ shown to miss real duplicates.
 ## UI design
 
 The menu bar app is the `AiNewsBar` target (`Sources/AiNewsBar/`), tested by
-`AiNewsBarTests`.
+`AiNewsBarTests`. It needs macOS 27: the package minimum is 27.0 and the code
+has no availability checks or fallbacks.
 
 ```
 swift run AiNewsBar                    # the real database
 swift run AiNewsBar --demo             # a temporary database seeded with invented items
+swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit (1 when no popover is on screen)
 swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
 
-How it runs without Xcode: a SwiftPM executable whose `App` has one
-`MenuBarExtra` scene with the window style; the app delegate sets the
+How it runs without Xcode: a SwiftPM executable whose app delegate owns an
+`NSStatusItem` and an `NSPopover` that hosts `RootView`. The delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
-no Info.plist, no Dock icon). Quit is in the gear's menu.
+no Info.plist, no Dock icon). Quit is in the gear's menu and in the menu a right click
+(or control-click) on the menu bar icon opens; a left click opens the popover. It is `NSPopover`
+and not `MenuBarExtra` because the popover is the system component that
+brings its own Liquid Glass, and because it can be opened from code
+(`--inspect`).
 
 `@State` is a macro in this SDK and its compiler plugin ships with Xcode only.
 Use `@Stored` (a typealias of the `State` property wrapper, in `Theme.swift`)
 instead. `@StateObject`, `@Environment`, `@FocusState` and `@Namespace` are
 fine.
 
-The direction is macOS glass: a translucent popover over the desktop, system
-typography, the look of a first-party menu bar utility. The mockup the user
-chose is the reference; `docs/design/` holds renders of the result.
+The direction is Apple's Liquid Glass, taken from Apple's own guidance and
+built from system components: the popover's glass, system pickers, system
+glass buttons, system text styles and colours. Nothing imitates glass.
 
-Structure, top to bottom. The popover is 420 by 640.
+### Liquid Glass rules
+
+Each rule is followed in the code. HIG is the Human Interface Guidelines at
+developer.apple.com/design/human-interface-guidelines; the sessions are
+WWDC25 "Meet Liquid Glass" (219), "Get to know the new design system" (356),
+"Build a SwiftUI app with the new design" (323) and "Build an AppKit app with
+the new design" (310); "Adopting" is the article "Adopting Liquid Glass".
+
+1. A popover is regular Liquid Glass, the variant for components with a lot of text; clear glass is only for media backgrounds and needs a dimming layer. (HIG Materials)
+2. Do not put a visual effect view or any background of your own behind a popover's content; the system provides it. (Adopting, "Windows and modals")
+3. Never glass on glass: what lies on glass uses fills, transparency and vibrancy, not a second glass effect. (Session 219)
+4. No Liquid Glass in the content layer: rows, chips and the buttons inside rows are content. (HIG Materials)
+5. Text and symbols on glass use the system's vibrant label colours, which adapt with the glass. (HIG Materials; session 219)
+6. Use standard components and the `glass` button style instead of custom glass effects; a custom effect is the last resort. (Adopting, "Controls"; HIG Materials)
+7. Glass that sits together shares one `GlassEffectContainer`, because glass cannot sample other glass. (Session 323; "Applying Liquid Glass to custom views")
+8. Titles and status indicators are not interactive and carry no glass. (Session 310)
+9. Separate bars from scrolling content with the scroll edge effect, not dividers or fills; a custom bar registers with `safeAreaBar`; one effect per edge; the hard style is for bars with plain text. (HIG Layout; Adopting; session 356)
+10. Colour goes in the content layer. Controls stay monochrome over a colourful background, and tint is kept for status and for what a tint means. (HIG Color, "Liquid Glass color"; session 219)
+11. Prefer system colours: they carry their own Increase Contrast and dark variants. (HIG Accessibility; Adopting)
+12. Do not hard-code control heights; a dense layout such as a popover uses the smaller control sizes. Small and medium controls are rounded rectangles on macOS, large ones capsules. (Sessions 323, 310, 356)
+13. A segmented control holds text or images, not both, with segments of equal weight. (HIG Segmented controls)
+14. Corners are concentric with the container, with a minimum radius as the fallback. (Adopting; session 356; `ConcentricRectangle`)
+15. Use the macOS text styles (Title 2 17, Title 3 15, Body 13, Callout 12, Subheadline 11, Footnote 10) and symbols that take the weight of the text beside them. (HIG Typography; HIG SF Symbols)
+16. Do not add an animation where the system has one, and keep feedback brief. Reduce Motion, Reduce Transparency and Increase Contrast are honoured by the system parts on their own; custom motion must check Reduce Motion itself. (HIG Motion; Adopting; session 219)
+17. Text keeps 4.5:1 where the app chooses the colours. (HIG Accessibility)
+
+### What is on screen
+
+The popover is 420 by 640. Its ground is the system popover's Liquid Glass
+(rules 1, 2); the app paints nothing behind its content. Reduce Transparency
+and Increase Contrast change that glass in the system, not in this code.
 
 1. Header: the app mark (SF Symbol `brain`, also the menu bar icon, so a
-   template image), "AiNews", a status dot (green when every source answered
-   the last refresh, amber when some failed, grey before the first refresh,
-   pulsing while one runs), the Daily / Weekly / Monthly switch (default
-   Weekly, disabled on Saved), a gear and Refresh. The gear's menu lists every
-   source with the outcome of the last refresh, then Refresh and Quit AiNews.
-   It has no settings: add one only when it does something.
-2. Tabs: News, Papers, GitHub, Saved in one bar, each an SF Symbol and a
-   label, the selected one a filled blue rounded rectangle.
+   template image) and "AiNews" as one label, a status dot (green when every
+   source answered the last refresh, orange when some failed, also when the
+   first refresh failed everywhere, grey before the first refresh, pulsing
+   while one runs), the Daily / Weekly / Monthly switch
+   (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
+   Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
+   lists every source as a checkmark item (a `Toggle`) with the outcome of the
+   last refresh, or "off", then Refresh and Quit AiNews. Turning a source on
+   refreshes; turning it off only reloads the lists. A source that is off does
+   not count as failed in the dot, the footer or the refresh-due check; with
+   every source off the status says "All sources off" and the lists say where
+   to turn them on (Papers and GitHub also say when their one source is off).
+   There are no other settings: add one only when it does something.
+2. Tabs: News, Papers, GitHub, Saved as a `Picker` with the `tabs` style
+   (macOS 27). Text only (rule 13). Selection, tint and movement are the
+   system's.
 3. One list for all four tabs (`ItemList`, rows from `AppModel.entries`), so a
    row that is in both the old and the new selection moves instead of being
-   replaced. There is no plate and no detail sheet.
+   replaced. The list is the content: it scrolls beneath both bars, which are
+   `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
+   plate, no detail sheet and no divider between bars and list.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
-   source status; when sources failed, the count opens the same status list.
+   source status, as plain text (rule 8); when sources failed, the count opens
+   the same status list.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
-the right. Clicking a row opens its link.
+the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
 
 - News: a source chip (one tint per source, `Tint` in `Theme.swift`; Hacker
   News is orange), the age, and "N sources" for a cluster. A story with a
@@ -347,7 +413,12 @@ the right. Clicking a row opens its link.
   points, comments, arrow) that opens the discussion. A Hacker News row
   carries its points and comments in the facts line instead.
 - Papers: the rank in the period at the left, the upvotes in a chip, then
-  first author "and N others", age, GitHub stars.
+  first author "and N others", age, GitHub stars. Under that, on a line of
+  their own, the paper's topic chips (`Item.topics`, at most three; a paper
+  without labels has no such line). Clicking one filters Papers to that
+  topic through `Store.papers(period:topic:)`; a line at the top of the list
+  then says "Only papers on" with the chip and a "Show all papers" button,
+  and escape or the chip again clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
   in the period, total stars.
 - Saved: all kinds, each with its tab's symbol where the rank would be.
@@ -355,47 +426,51 @@ the right. Clicking a row opens its link.
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
 
-Material and colour.
+Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
+green and orange, a pinned pin is the system accent, the keyboard outline is
+the system focus colour (rules 10, 11). The only colours made here are the
+chips': a tint at 25% with lettering in the tint pulled towards the ink.
 
-- The ground is `Ground`: an `NSVisualEffectView` (`.popover`, behind window)
-  with a veil of black (dark) or white (light) at 35% over it, so text passes
-  contrast on any wallpaper. Reduce Transparency makes it a solid colour.
-- The two control bars use Liquid Glass (`glassEffect`, macOS 26 and later,
-  behind `#available`) through `GlassBar`, with a faint fill as the fallback.
-  The package minimum is still macOS 14.
-- Text is the ink (white or black) at full strength, or dimmed for secondary
-  text. Selection is blue (`accent`, a little deeper than system blue so
-  white text on it reaches 4.5:1). A pinned pin, the mark and the keyboard
-  outline use `tint`.
-- Materials and glass do not draw offscreen. `--snapshot` stages the popover
-  on a painted wallpaper with a flat colour standing in for the material
-  (`\.standIn`); the renders show layout and colour, not the real blur.
+Motion, all in `Motion` (`Theme.swift`). The system moves its own parts: the
+selection in both pickers, the press and hover of the glass buttons, the menu
+growing out of the gear, the Refresh symbol turning (`symbolEffect(.rotate)`).
+The rest is the app's: rows move, leave and arrive when the period, tab or
+topic changes, and numbers count (`Count`); rows highlight on hover and scale
+a little when pressed; a pin fills and tilts in with a spring, and unpinning
+is quicker; the dot pulses during a refresh and new rows slide in at the top;
+opening the popover plays one staggered entrance (`Entrance`).
 
-Motion, all in `Motion` (`Theme.swift`): the selected capsule slides between
-periods and tabs with a spring (`Segmented`, one matched geometry effect);
-rows move, leave and arrive when the period or tab changes, and numbers count
-(`Count`); rows highlight on hover and scale a little when pressed; a pin
-fills and tilts in with a spring while the Saved tab's symbol bounces, and
-unpinning is quicker; during a refresh the symbol turns, the dot pulses and
-new rows slide in at the top; opening the popover plays one staggered
-entrance (`Entrance`).
-
-Files: `Theme.swift` (palette, tints, type roles in `Face`, `Motion`,
-`Layout`, `Ground`, `GlassBar`), `Views.swift` (everything drawn),
-`Model.swift` (state, store and refresh wiring, source status, pinning,
-keyboard), `Kinds.swift`, `DemoData.swift`, `Snapshot.swift`, `App.swift`.
+Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
+`Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
+(state, store and refresh wiring, source status, pinning, topic filter,
+keyboard), `Kinds.swift`, `DemoData.swift`,
+`Snapshot.swift`, `App.swift` (status item, popover, `--inspect`).
 
 Rules:
 
-- Text contrast is checked in `AiNewsBarTests` for both appearances, over the
-  wallpaper that is hardest on the text and on the solid ground; keep every
-  text colour, chips included, at 4.5:1 or better.
+- Use a system component or style before drawing anything, and follow the
+  Liquid Glass rules above. A new glass effect needs a reason the rules allow.
+- Chip contrast is checked in `AiNewsBarTests` for both appearances on the
+  solid ground the glass becomes under Reduce Transparency; keep every chip at
+  4.5:1 or better (rule 17). Other text is the system's.
 - Copy is plain and sentence case, and buttons say what they do ("Open
   paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
-- Respect Reduce Motion (movement becomes a short cross-fade, nothing turns
-  or pulses) and Reduce Transparency (solid ground).
+- Respect Reduce Motion in custom motion (movement becomes a short
+  cross-fade, nothing turns or pulses, the unfold chevron swaps its symbol
+  instead of turning, and the list jumps to the keyboard's row instead of
+  gliding).
 - Keyboard: arrows move through the list and between tabs, return opens the
   link, P pins, space unfolds a row, D, W and M pick the period, R refreshes,
-  escape folds everything back. Rows and controls carry VoiceOver labels.
-- Look at the work: `--snapshot` renders offscreen and needs no screen
-  recording permission. The images in `docs/design/` come from it.
+  escape folds everything back, then clears the topic filter, then closes.
+  The root view's `onKeyPress` hears these while SwiftUI's focus is in the
+  popover; a key monitor in `App.swift` passes them to the same handler when
+  an AppKit control (a picker) holds the keyboard or nothing does, so a
+  focused picker does not keep the arrows. Space stays the control's.
+  Rows and controls carry VoiceOver labels.
+- Look at the work, and know what each check can show. `--snapshot` renders
+  offscreen and needs no screen recording permission, but Liquid Glass does
+  not draw offscreen: the renders in `docs/design/` show layout, type and
+  colour over a flat stand-in, with no glass, no scroll edge effect (so rows
+  show through the footer text), and the selected tab's label missing.
+  `--inspect` proves the system glass, the scroll edge pockets and the system
+  controls are in the live popover. How the glass looks has to be seen by eye.

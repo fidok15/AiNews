@@ -50,6 +50,7 @@ public actor Store {
                 last_modified TEXT,
                 last_fetch REAL
             );
+            CREATE TABLE IF NOT EXISTS disabled_sources (source TEXT PRIMARY KEY);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -153,7 +154,7 @@ public actor Store {
         return try items(
             """
             WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) AND fetched_at >= ?
-                AND \(gained) IS NOT NULL
+                AND \(gained) IS NOT NULL AND \(Self.enabled)
             ORDER BY \(gained) DESC, score DESC LIMIT ?
             """,
             [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit]
@@ -188,7 +189,7 @@ public actor Store {
         // `topics` is a comma-separated list of keys.
         let labelled = topic == nil ? "" : "AND instr(',' || json_extract(extra, '$.topics') || ',', ?) > 0"
         return try items(
-            "WHERE kind = 'paper' AND \(filter) \(labelled) ORDER BY score DESC, published_at DESC LIMIT ?",
+            "WHERE kind = 'paper' AND \(filter) \(labelled) AND \(Self.enabled) ORDER BY score DESC, published_at DESC LIMIT ?",
             [start.timeIntervalSince1970] + (topic.map { [",\($0.rawValue),"] } ?? []) + [Constants.paperListLimit]
         )
     }
@@ -201,7 +202,7 @@ public actor Store {
     /// day precision.
     public func news(period: Period, now: Date = Date()) throws -> [Item] {
         try items(
-            "WHERE kind = 'news' AND published_at >= ? ORDER BY published_at DESC",
+            "WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled) ORDER BY published_at DESC",
             [Constants.dayStart(daysBefore: period.days, now: now).timeIntervalSince1970]
         )
     }
@@ -242,6 +243,20 @@ public actor Store {
     }
 
     // MARK: Source state
+
+    /// Papers, News and Repos leave out the items of a source that is off. Saved does not,
+    /// and nothing is deleted: the window cleanup removes them as usual. A merged news row
+    /// is the company's (its `source`), so it follows the company, not Hacker News.
+    private static let enabled = "source NOT IN (SELECT source FROM disabled_sources)"
+
+    /// The sources the user turned off. The refresh does not request them at all.
+    public func disabledSources() throws -> Set<String> {
+        Set(try run("SELECT source FROM disabled_sources", []) { Self.text($0, 0) ?? "" })
+    }
+
+    public func setEnabled(_ enabled: Bool, source: String) throws {
+        try run(enabled ? "DELETE FROM disabled_sources WHERE source = ?" : "INSERT OR IGNORE INTO disabled_sources VALUES (?)", [source])
+    }
 
     public func sourceState(for source: String) throws -> SourceState? {
         try run("SELECT source, etag, last_modified, last_fetch FROM source_state WHERE source = ?", [source]) { row in
