@@ -7,14 +7,19 @@ import Testing
 @testable import AiNewsBar
 
 /// Text is the system's label colours on the system's glass, so its contrast is the
-/// system's to keep. The chips are the colours made here: they are checked on
-/// `Theme.solid`, a fixed test input standing for the ground the glass becomes under
-/// Reduce Transparency and Increase Contrast. Nothing is rendered here.
-@Test func chipsPassContrastOnTheSolidGround() {
-    for theme in [Theme.dark, .light] {
+/// system's to keep. The chips are the colours made here, and the glass behind them is
+/// not one colour: it takes the colour of the desktop. So each chip is composited over
+/// the lightest and the darkest glass measured in the text-free margins of the staged
+/// captures in docs/screenshots (`--stage`, before the chips were opaque), and over the
+/// solid ground of Reduce Transparency. A chip that lets the glass through must pass on
+/// all of them; nothing is rendered here.
+@Test func chipsPassContrastOnTheGlassTheyCanSitOn() {
+    let grounds: [(Theme, [Hex])] = [(.light, [0x8992EC, 0xD3D0E6, Theme.light.solid]),
+                                     (.dark, [0x474E91, 0x7E7C8C, Theme.dark.solid])]
+    for (theme, glass) in grounds {
         for tint in Tint.all {
-            let chip = theme.solid.under(tint, theme.chipFill)
-            #expect(theme.chipText(tint).contrast(chip) >= 4.5, "chip \(String(tint.value, radix: 16))")
+            let worst = glass.map { theme.chipText(tint).contrast(theme.chip(tint, on: $0)) }.min()!
+            #expect(worst >= 4.5, "chip \(String(tint.value, radix: 16)) on \(theme == .light ? "light" : "dark"): \(worst)")
         }
     }
 }

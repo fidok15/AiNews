@@ -67,17 +67,22 @@ struct Header: View {
             Label("AiNews", systemImage: AppMark.symbol).font(Face.appName).fixedSize()
             StatusDot()
             Spacer(minLength: 8)
-            // Saved has no period: in the same place it picks which kind it shows.
-            Group {
-                if model.tab.hasPeriod {
-                    Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
-                        ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                } else {
-                    Picker("Show", selection: Binding(get: { model.savedKind }, set: { model.selectSaved($0) })) {
-                        ForEach([Tab.saved, .news, .papers, .github]) { Text($0.savedTitle).tag($0) }
-                    }
+            // Saved has no period: in the same place it picks which kind it shows. Both
+            // switches are laid out and only the tab's one is shown, so the slot is as wide
+            // as the wider one and the title does not move when the tab changes.
+            ZStack(alignment: .trailing) {
+                Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
+                    ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .opacity(model.tab.hasPeriod ? 1 : 0)
+                .disabled(!model.tab.hasPeriod)
+                .accessibilityHidden(!model.tab.hasPeriod)
+                Picker("Show", selection: Binding(get: { model.savedKind }, set: { model.selectSaved($0) })) {
+                    ForEach([Tab.saved, .news, .papers, .github]) { Text($0.savedTitle).tag($0) }
+                }
+                .opacity(model.tab.hasPeriod ? 0 : 1)
+                .disabled(model.tab.hasPeriod)
+                .accessibilityHidden(model.tab.hasPeriod)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -473,7 +478,7 @@ struct Chip<Content: View>: View {
             .fixedSize()
             .padding(.horizontal, 6)
             .frame(height: 18)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint.c.opacity(t.chipFill)))
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(t.chipFill(tint).c.opacity(t.chipOpacity)))
     }
 }
 
