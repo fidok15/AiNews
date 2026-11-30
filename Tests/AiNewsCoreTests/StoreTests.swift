@@ -172,15 +172,19 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     }
 }
 
-@Test func newsPeriodsFilterByTimeNewestFirst() async throws {
+/// Each period keeps its own rows and ranks them: more sources first, then community
+/// points, then newest. The rows differ in all three, so each rule is what decides a place.
+@Test func newsPeriodsFilterByTimeAndRankBySourcesPointsThenNewest() async throws {
     try await withStore { store in
         // `now` is not midnight, so a whole number of days back is inside the rounded day.
         try await store.upsert([
-            item("d31", kind: .news, ageDays: 31, score: nil),
+            item("d31", kind: .news, ageDays: 31, score: 900, extra: ["hn_url": "https://news.ycombinator.com/item?id=31"]),
             item("d30", kind: .news, ageDays: 30, score: nil),
-            item("d8", kind: .news, ageDays: 8, score: nil),
-            item("d7", kind: .news, ageDays: 7, score: nil),
-            item("d2", kind: .news, ageDays: 2, score: nil),
+            // Two sources (Hacker News links it) beat any number of points.
+            item("d8", kind: .news, ageDays: 8, score: 5, extra: ["hn_url": "https://news.ycombinator.com/item?id=8"]),
+            // Points beat newer posts without any; more points first.
+            item("d7", kind: .news, ageDays: 7, score: 300),
+            item("d2", kind: .news, ageDays: 2, score: 100),
             item("d1", kind: .news, ageDays: 1, score: nil),  // kept by the day rounding
             item("paper", ageDays: 0.5),
         ] + (1...11).map { item("h\($0)", kind: .news, ageDays: Double($0) / 100, score: nil) })
@@ -189,8 +193,8 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
         }
         let today = (1...11).map { "h\($0)" }
         #expect(try await titles(.daily) == today + ["d1"])
-        #expect(try await titles(.weekly) == today + ["d1", "d2", "d7"])
-        #expect(try await titles(.monthly) == today + ["d1", "d2", "d7", "d8", "d30"])
+        #expect(try await titles(.weekly) == ["d7", "d2"] + today + ["d1"])
+        #expect(try await titles(.monthly) == ["d8", "d7", "d2"] + today + ["d1", "d30"])
     }
 }
 

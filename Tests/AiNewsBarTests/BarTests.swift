@@ -82,15 +82,19 @@ import Testing
         }
     }
     model.pose(tab: tab, period: .monthly)
-    let count = model.entries.count
-    #expect(count > 12)
-    Row.made = 0
+    let entries = model.entries.map(\.id)
+    #expect(entries.count > 20)
+    Row.made = []
     let host = NSHostingView(rootView: RootView().environmentObject(model))
     host.frame = CGRect(origin: .zero, size: Layout.popover)
     let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = host
     host.layoutSubtreeIfNeeded()
-    #expect(Row.made > 0 && Row.made < count, "\(Row.made) of \(count)")
+    // A 640 point popover shows about eight rows; the lazy stack may prepare a few more.
+    // Every row it built is among the first twelve, and nothing further down was built.
+    let built = entries.filter(Row.made.contains)
+    #expect(!built.isEmpty && built == Array(entries.prefix(built.count)), "\(built.count) of \(entries.count)")
+    #expect(built.count <= 12, "\(built.count) of \(entries.count)")
 }
 
 @MainActor @Test func agesAreShort() {
@@ -430,14 +434,164 @@ private actor Recorder: HTTPClient {
     #expect(model.lines.map(\.id).filter { $0.hasPrefix("header-") } == ["header-News", "header-Papers"])
 }
 
-/// A source that answered with nothing in the window reads so, not as fetched or failed.
-@MainActor @Test func aSourceWithNothingRecentSaysSo() async throws {
+// MARK: Release review
+
+/// A pin of a row the store no longer has (a CLI refresh cleaned it up while the popover
+/// showed it) must not look saved: the optimistic pin is undone and the user is told.
+@MainActor @Test func aPinTheStoreRefusesIsUndoneAndSaysSo() async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
-    let meta = try #require(model.sources.first { $0.id == "meta_ai" })
-    #expect(model.statusLine(meta).contains("fetched"))
-    model.markEmpty(["meta_ai"])
-    #expect(model.statusLine(meta) == "Meta AI: no posts in the last 30 days")
-    #expect(!model.failedSources.contains { $0.id == "meta_ai" })
+    let store = try #require(model.store)
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    // Everything unsaved falls out of the window, as after a long gap.
+    try await store.cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    #expect(try await store.item(id: paper.id) == nil)
+
+    await model.togglePin(paper).value
+    #expect(!model.isSaved(paper) && !model.saved.contains { $0.id == paper.id })
+    #expect(model.errorText?.hasPrefix("Could not pin this: it is no longer stored") == true)
+}
+
+/// Two topic toggles that run before either reload publishes both land: each is its own
+/// insert or delete in the store, not a whole set written from a cached copy.
+@MainActor @Test func topicTogglesDoNotOverwriteEachOther() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    let first = Task { await model.setTopic(.audio, shown: true) }
+    let second = Task { await model.setTopic(.robotics, shown: true) }
+    await first.value
+    await second.value
+    #expect(try await store.shownTopics() == [.audio, .robotics])
+    #expect(model.topics == [.audio, .robotics])
+    // Unticking one leaves the other.
+    let third = Task { await model.setTopic(.audio, shown: false) }
+    let fourth = Task { await model.setTopic(.code, shown: true) }
+    await third.value
+    await fourth.value
+    #expect(try await store.shownTopics() == [.robotics, .code])
+}
+
+/// A community that is off shows no discussion line, also on a publisher's row it merged
+/// into; a story led by a community row offers the discussions of its other members too.
+@MainActor @Test func discussionsFollowTheCommunitiesThatAreOn() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    func news(_ source: String, _ extra: [String: String]) -> Item {
+        Item(id: source, kind: .news, source: source, title: "t", url: "https://example.com/\(source)",
+             publishedAt: .now, score: nil, extra: extra)
+    }
+    let hn = ["hn_url": "https://news.ycombinator.com/item?id=1"]
+    let lobsters = ["lobsters_url": "https://lobste.rs/s/abc"]
+    let merged = Entry(item: news("openai", hn.merging(lobsters) { $1 }))
+    #expect(model.discussions(merged).map(\.community) == ["Hacker News", "Lobsters"])
+
+    // Led by the Hacker News post: its own thread is in its facts line, Lobsters' is offered.
+    let led = Entry(item: news("hackernews", hn), others: [news("lobsters", lobsters), news("deepmind", [:])])
+    #expect(model.discussions(led).map(\.community) == ["Lobsters"])
+
+    await model.setEnabled(false, source: "hackernews")
+    #expect(model.discussions(merged).map(\.community) == ["Lobsters"])
+    await model.setEnabled(false, source: "lobsters")
+    #expect(model.discussions(merged).isEmpty && model.discussions(led).isEmpty)
+}
+
+/// The entrance waits a beat for the popover's first frame; it must not play after the
+/// popover was closed in that beat.
+@MainActor @Test func theEntranceDoesNotPlayAfterThePopoverClosed() async throws {
+    let model = AppModel(demo: true)
+    await model.start()
+    model.opened()
+    model.closed()
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(!model.developed)
+    // A fast reopen plays once, from its own open.
+    model.opened()
+    #expect(!model.developed)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(model.developed)
+}
+
+/// Space unfolds only a row that has something to unfold, so escape never folds an
+/// invisible change instead of closing the popover.
+@MainActor @Test func spaceOnARowWithNothingToUnfoldDoesNothing() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    // A post with no summary, in no story: there is nothing to unfold.
+    let bare = Item(id: Item.makeID(canonicalKey: "bare"), kind: .news, source: "openai", title: "Bare post",
+                    url: "https://example.com/bare", publishedAt: Date(), score: nil)
+    try await #require(model.store).upsert([bare])
+    await model.reload(animated: false)
+    #expect(model.entries.contains { $0.id == bare.id && !$0.unfolds })
+    model.cursorID = bare.id
+    #expect(!model.handle(key: .space, characters: " "))
+    #expect(model.expanded.isEmpty)
+    #expect(!model.handle(key: .escape, characters: ""))
+
+    model.select(Tab.papers)
+    #expect(model.handle(key: .downArrow, characters: ""))
+    #expect(model.handle(key: .space, characters: " "))
+    #expect(model.expanded == [model.cursorID ?? ""])
+    #expect(model.handle(key: .escape, characters: ""))
+    #expect(model.expanded.isEmpty)
+}
+
+/// Answers 200 with an empty feed for one host and 404 for every other; nothing reaches
+/// the network.
+private actor Answers: HTTPClient {
+    let emptyHost: String?
+    init(emptyHost: String? = nil) { self.emptyHost = emptyHost }
+    func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+        guard url.host == emptyHost else { return HTTPResponse(status: 404) }
+        return HTTPResponse(status: 200, body: Data("<rss version=\"2.0\"><channel><title>x</title></channel></rss>".utf8))
+    }
+}
+
+/// The refresh's summary reaches the status: a first refresh where every source fails, and
+/// a source that answered with nothing in the window. Run through `refresh`, not posed.
+@MainActor @Test func theRefreshSummaryReachesTheStatus() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(demo: false, path: directory.appending(path: "ainews.sqlite").path)
+    model.frozenTime = 1000
+    await model.start()
+    #expect(model.statusText == "Not refreshed yet")
+
+    model.http = Answers()
+    await model.refresh()
+    #expect(model.lastUpdated == nil)
+    #expect(model.statusText == "\(Adapters.all.count) sources failed")
+    #expect(model.statusColour == .orange)
+    #expect(model.errorText == "No source answered. Check the connection, then try Refresh again.")
+
+    model.errorText = nil
+    model.http = Answers(emptyHost: "openai.com")
+    await model.refresh()
+    let openai = try #require(model.sources.first { $0.id == "openai" })
+    #expect(model.statusLine(openai) == "OpenAI: no posts in the last 30 days")
+    #expect(!model.failedSources.contains { $0.id == "openai" })
+    #expect(model.statusText == "\(Adapters.all.count - 1) sources failed")
+    #expect(model.errorText == nil)
+}
+
+/// A source switched on while a refresh runs is fetched by one more refresh when that one
+/// ends: the running one was asked without it.
+@MainActor @Test func aSourceTurnedOnDuringARefreshGetsAFollowUp() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    await model.setEnabled(false, source: "openai")
+    nonisolated(unsafe) var refreshes = 0
+    let watch = model.$refreshing.sink { if $0 { refreshes += 1 } }
+    let running = Task { await model.refresh() }
+    while !model.refreshing { await Task.yield() }
+    await model.setEnabled(true, source: "openai")
+    await running.value
+    watch.cancel()
+    #expect(refreshes == 2)
+    #expect(!model.refreshing)
 }

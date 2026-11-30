@@ -47,6 +47,8 @@ enum Sources {
 
 /// A community's thread about a story, read from the keys with that community's prefix.
 struct Discussion {
+    /// The community's source id: `hackernews`, `lobsters`, `reddit`.
+    let source: String
     let community: String
     let tint: Hex
     let url: String
@@ -60,23 +62,27 @@ extension Item {
     /// carry a discussion.
     var isCommunity: Bool { Item.communities.contains(source) || source == "reddit" }
 
-    /// The first community discussing this story. Lobsters' feed has no points or counts.
-    var discussion: Discussion? {
-        if let url = extra["hn_url"] {
-            return Discussion(community: "Hacker News", tint: Tint.hackerNews, url: url,
-                              points: Int(extra["hn_points"] ?? "") ?? score, comments: Int(extra["hn_comments"] ?? ""), pointsWord: "pts")
-        }
-        if let url = extra["lobsters_url"] {
-            return Discussion(community: "Lobsters", tint: Tint.source("lobsters"), url: url, points: nil, comments: nil, pointsWord: "pts")
-        }
-        if let url = extra["reddit_url"] {
-            return Discussion(community: "Reddit", tint: Tint.source("reddit"), url: url,
-                              points: score, comments: Int(extra["num_comments"] ?? ""), pointsWord: "upvotes")
-        }
-        return nil
+    /// Every community discussing this story, Hacker News first. Lobsters' feed has no
+    /// points or counts.
+    var discussions: [Discussion] {
+        [
+            extra["hn_url"].map {
+                Discussion(source: "hackernews", community: "Hacker News", tint: Tint.hackerNews, url: $0,
+                           points: Int(extra["hn_points"] ?? "") ?? score, comments: Int(extra["hn_comments"] ?? ""), pointsWord: "pts")
+            },
+            extra["lobsters_url"].map {
+                Discussion(source: "lobsters", community: "Lobsters", tint: Tint.source("lobsters"), url: $0,
+                           points: nil, comments: nil, pointsWord: "pts")
+            },
+            extra["reddit_url"].map {
+                Discussion(source: "reddit", community: "Reddit", tint: Tint.source("reddit"), url: $0,
+                           points: score, comments: Int(extra["num_comments"] ?? ""), pointsWord: "upvotes")
+            },
+        ].compactMap { $0 }
     }
 
-    var discussionURL: String? { discussion?.url }
+    /// The first community discussing this story.
+    var discussion: Discussion? { discussions.first }
 }
 
 extension Kind {

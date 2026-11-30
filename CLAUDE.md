@@ -191,7 +191,8 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   news row has the company's `source` and follows the company. Turned back on, a source
   fetches what it missed by its `last_fetch`, as after any gap.
 - `shown_topics(topic)`: the topic labels the user ticked for Papers, one row each
-  (`Store.shownTopics`, `Store.setShownTopics`, which replaces the whole set). Empty
+  (`Store.shownTopics`; `Store.setTopic` ticks or unticks one label, so two toggles
+  never overwrite each other; `Store.setShownTopics` replaces the whole set). Empty
   means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
   the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
 
@@ -564,7 +565,8 @@ and Increase Contrast change that glass in the system, not in this code.
    off gets no requests. A source that answered the last refresh with nothing in the
    window (`windowCount == 0`, `AppModel.empty`) reads "no posts in the last 30 days",
    neither fetched nor failed. Turning sources on refreshes once, however many;
-   turning them off only reloads the lists. A source that is off does not
+   turned on while a refresh runs, one more refresh follows when it ends, because the
+   running one was asked without them. Turning them off only reloads the lists. A source that is off does not
    count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off". A tab whose sources
    are all off stays, says so in its empty state and offers a button that
@@ -578,8 +580,9 @@ and Increase Contrast change that glass in the system, not in this code.
    replaced. It is a `LazyVStack`: only the rows on screen are built. An eager
    stack built, laid out and animated every row on each change; with 470 News
    rows that froze the app (160 to 410 ms per tab or period switch, 114 ms per
-   arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` counts
-   rows to keep it lazy. The app holds only the capped lists: 3 × 20 stories
+   arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` keeps it
+   lazy: every row built is among the first twelve, nothing further down (`Row.made`,
+   in debug builds only). The app holds only the capped lists: 3 × 20 stories
    with their other sources, 3 × 30 papers, 3 × 10 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
@@ -589,17 +592,22 @@ and Increase Contrast change that glass in the system, not in this code.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
 the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
+A pin shows at once; when the store has no such row any more (a cleanup removed
+it while it was on screen), the pin is undone, the lists reload and a notice says so.
 
 - News: a source chip (one tint per source, `Tint` in `Theme.swift`; Hacker
   News is orange), the age, and "N sources" for a cluster. A story with a
-  discussion gets an indented line under it (connector, the community's
-  triangle, points, comments, arrow) that opens the discussion
-  (`Item.discussion`; Hacker News first when both communities link it). A
-  Lobsters discussion has no numbers and reads "Discussed on Lobsters". A
-  community's own row carries its points and comments in the facts line
-  instead, or "Discussion" for Lobsters.
+  discussion gets an indented line under it for each community discussing it,
+  Hacker News first (connector, the community's triangle, points, comments,
+  arrow) that opens the discussion (`AppModel.discussions`, from
+  `Item.discussions` of the story's rows). A community that is off has no line,
+  also on a publisher's row it merged into. A Lobsters discussion has no numbers
+  and reads "Discussed on Lobsters". A community's own row carries its points
+  and comments in the facts line instead, or "Discussion" for Lobsters; a story
+  it leads still offers the other communities' lines.
 - Papers: the rank in the period at the left, the upvotes in a chip, then
-  first author "and N others", age, GitHub stars. Under that, on a line of
+  first author "and N others", age, GitHub stars. The upvote chip opens the
+  paper's Hugging Face page (`hf_url`), the stars its code (`github_url`). Under that, on a line of
   their own, the paper's topic chips (`Item.topics`, at most three; a paper
   without labels has no such line). The first line of Papers is the topic
   filter (`TopicFilter`): a system `Menu` labelled "All topics", or "N topics"
@@ -642,7 +650,8 @@ The rest is the app's: rows move, leave and arrive when the period, tab or
 topic changes, and numbers count (`Count`); rows highlight on hover and scale
 a little when pressed; a pin fills and tilts in with a spring, and unpinning
 is quicker; the dot pulses during a refresh and new rows slide in at the top;
-opening the popover plays one staggered entrance (`Entrance`).
+opening the popover plays one staggered entrance (`Entrance`), which belongs to
+that one open: closed or reopened before it starts, it does not play.
 
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
@@ -668,7 +677,8 @@ Rules:
   gliding).
 - Keyboard: arrows move through the list (in Saved across its sections, skipping
   the headers) and between tabs, return opens the
-  link, P pins, space unfolds a row, D, W and M pick the period, on Saved 1, 2, 3
+  link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
+  the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
