@@ -1,15 +1,36 @@
 import AiNewsCore
 import Foundation
 
-let usage = """
-    usage: ainews refresh
-           ainews list papers [daily|weekly|monthly] [label]
-           ainews list news|repos [daily|weekly|monthly]
-           ainews list saved
-           ainews save <id>
-           ainews unsave <id>
+let help = """
+    AiNews \(Constants.version): a menu bar app with what is important in AI right now:
+    breakthrough papers, news from the big AI companies and Hacker News, and the
+    repositories trending on GitHub.
+
+    Usage: ainews [command]
+
+      (no command)            start the menu bar app
+      quit                    stop the menu bar app
+      refresh                 fetch every source that is on now
+      list news [period]      AI news, newest first
+      list papers [period] [label]
+                              the 10 most upvoted papers, optionally on one label
+      list repos [period]     the 10 repositories that gained the most stars
+      list saved              everything you pinned
+      save <id>               pin an item (ids are in the lists)
+      unsave <id>             unpin an item
+      update                  install the newest release
+      install                 copy this AiNews.app to ~/Applications and link ainews
+      version                 print the version
+      help                    print this help
+
+      period: daily, weekly (default) or monthly
+      label:  \(Topic.allCases.map(\.rawValue).joined(separator: " "))
+
+    Data: \(Store.defaultPath)
+    Set AINEWS_DB to use another database file.
     """
 
+/// What went wrong, with the help after it, on stderr; exit code 1.
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(1)
@@ -41,7 +62,36 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
 
 let args = Array(CommandLine.arguments.dropFirst())
 
+/// A command that was not understood: say which, then the help.
+func usage(_ problem: String) -> Never {
+    fail("ainews: \(problem)\n\n\(help)")
+}
+
 do {
+    // Commands that do not need the database come first, so they never create one.
+    switch args.first {
+    case nil:
+        try await AppControl.start()
+        exit(0)
+    case "help"?, "-h"?, "--help"?:
+        print(help)
+        exit(0)
+    case "version"?, "--version"?:
+        print("ainews \(Constants.version)")
+        exit(0)
+    case "quit"?:
+        print(try await AppControl.quit() ? "AiNews has quit." : "AiNews is not running.")
+        exit(0)
+    case "install"?:
+        try await AppControl.install()
+        exit(0)
+    case "update"?:
+        try await AppControl.update()
+        exit(0)
+    default:
+        break
+    }
+
     // AINEWS_DB points the CLI at another database file, for trying things out.
     let store = try Store(path: ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.defaultPath)
 
@@ -65,12 +115,14 @@ do {
             } else if topic == nil, let given = Topic(rawValue: arg) {
                 topic = given
             } else {
-                fail("\(usage)\nlabels: \(Topic.allCases.map(\.rawValue).joined(separator: " "))")
+                usage("\(arg) is not a period or a label")
             }
         }
         try await show(store.papers(period: period, topic: topic), store: store)
     case ("list", let view?, 2...3) where ["news", "repos"].contains(view):
-        guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else { fail(usage) }
+        guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else {
+            usage("\(args[2]) is not a period; use daily, weekly or monthly")
+        }
         if view == "news" {
             try await show(store.news(period: period), store: store)
         } else {
@@ -80,11 +132,13 @@ do {
         try await show(store.saved(), store: store)
     case ("save", let id?, 2), ("unsave", let id?, 2):
         let saved = args[0] == "save"
-        guard try await store.setSaved(saved, id: id) else { fail("no item with id \(id)") }
+        guard try await store.setSaved(saved, id: id) else {
+            fail("ainews: no item with id \(id). The ids are the first column of ainews list.")
+        }
         print("\(saved ? "saved" : "unsaved") \(id)")
     default:
-        fail(usage)
+        usage("unknown command: \(args.joined(separator: " "))")
     }
 } catch {
-    fail("error: \(error)")
+    fail("ainews: \(error)")
 }

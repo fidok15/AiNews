@@ -1,0 +1,48 @@
+# On a version tag (v0.1.0), builds AiNews.zip with scripts/release.sh and attaches it, its
+# SHA-256 and the filled-in Homebrew cask to a GitHub release of that tag.
+# The app needs the macOS 27 SDK, which the xcode-27 image has (macOS 27, Xcode 27).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: xcode-27
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/AiNewsCore/Constants.swift)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Constants.version $version" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: swift test
+
+      - name: Build
+        run: scripts/release.sh
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A release made locally with scripts/release.sh --publish is left as it is.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME exists already; nothing to do."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "AiNews ${GITHUB_REF_NAME#v}" \
+            --notes "Install or update: curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
