@@ -1,0 +1,7 @@
+# The owner reviews everything.
+* @fidok15
+
+# The release path: what builds, publishes, installs and updates the app.
+/scripts/ @fidok15
+/.github/ @fidok15
+/Sources/ainews/AppControl.swift @fidok15
