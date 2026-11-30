@@ -13,6 +13,8 @@ public actor Store {
 
     // Only touched from the actor (and deinit); the pointer type is just not Sendable.
     private nonisolated(unsafe) let db: OpaquePointer
+    /// The database file. The refresh keeps its lock next to it (`Refresh.run`).
+    public nonisolated let path: String
 
     /// Opens (and creates if needed) the database at `path`, creating its directory.
     public init(path: String = Store.defaultPath) throws {
@@ -27,6 +29,7 @@ public actor Store {
             throw StoreError(description: "cannot open \(path): \(message)")
         }
         db = handle
+        self.path = path
         sqlite3_busy_timeout(handle, 5000)
         let schema = """
             CREATE TABLE IF NOT EXISTS items (
@@ -49,7 +52,8 @@ public actor Store {
                 source TEXT PRIMARY KEY,
                 etag TEXT,
                 last_modified TEXT,
-                last_fetch REAL
+                last_fetch REAL,
+                owed TEXT
             );
             CREATE TABLE IF NOT EXISTS disabled_sources (source TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS shown_topics (topic TEXT PRIMARY KEY);
@@ -59,30 +63,44 @@ public actor Store {
             sqlite3_close(handle)
             throw StoreError(description: message)
         }
-        // `saved_at` came after the first release. Adding the column touches no row; the
-        // items saved before it get their publication date, the order Saved had until then.
-        // One transaction, so a failure leaves the file as it was. When the app and the CLI
-        // migrate at once, the one that loses finds the column there and goes on.
-        let migrate = """
-            BEGIN IMMEDIATE;
-            ALTER TABLE items ADD COLUMN saved_at REAL;
-            UPDATE items SET saved_at = published_at WHERE saved = 1;
-            COMMIT;
-            """
-        if !Self.hasSavedAt(handle), sqlite3_exec(handle, migrate, nil, nil, nil) != SQLITE_OK {
-            let message = String(cString: sqlite3_errmsg(handle))
-            sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
-            guard Self.hasSavedAt(handle) else {
-                sqlite3_close(handle)
-                throw StoreError(description: "cannot add saved_at to \(path): \(message)")
-            }
+        do {
+            // `saved_at` came after the first release. Adding the column touches no row; the
+            // items saved before it get their publication date, the order Saved had until then.
+            try Self.addColumn(handle, "items", "saved_at REAL", then: "UPDATE items SET saved_at = published_at WHERE saved = 1")
+            // `owed` came after the first release too: nothing is owed yet.
+            try Self.addColumn(handle, "source_state", "owed TEXT")
+        } catch {
+            sqlite3_close(handle)
+            throw StoreError(description: "cannot update \(path): \(error)")
         }
     }
 
-    private static func hasSavedAt(_ db: OpaquePointer) -> Bool {
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        return sqlite3_prepare_v2(db, "SELECT saved_at FROM items LIMIT 0", -1, &statement, nil) == SQLITE_OK
+    /// Adds a column (`definition` is its name and type) that a database made by an earlier
+    /// version lacks, then runs `backfill`. One transaction, so a failure leaves the file
+    /// as it was. The column is looked for again inside it: when the app and the CLI open
+    /// the file at once, the second waits for the first (busy timeout) and finds it there.
+    private static func addColumn(_ db: OpaquePointer, _ table: String, _ definition: String, then backfill: String = "") throws {
+        let column = String(definition.prefix { $0 != " " })
+        let has = {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            return sqlite3_prepare_v2(db, "SELECT \(column) FROM \(table) LIMIT 0", -1, &statement, nil) == SQLITE_OK
+        }
+        guard !has() else { return }
+        let fail = { StoreError(description: String(cString: sqlite3_errmsg(db))) }
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { throw fail() }
+        guard !has() else { sqlite3_exec(db, "COMMIT", nil, nil, nil); return }
+        let sql = "ALTER TABLE \(table) ADD COLUMN \(definition);" + (backfill.isEmpty ? "" : " \(backfill);")
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            let error = fail()
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
+        }
+        guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+            let error = fail()
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -103,8 +121,29 @@ public actor Store {
     /// Papers and repositories keep the plain refresh: their `extra` is replaced. A paper
     /// keeps two keys through it, `arxiv_categories` and `topics`: the adapter does not
     /// know them, the refresh adds them afterwards (`Refresh.labelPapers`).
+    ///
+    /// Kinds never mix on one row. A paper or a repository owns its url: a story that links
+    /// to it changes nothing, and a paper or repository that arrives where a story is takes
+    /// the row over whole (id and kind included), keeping only `saved` and `cluster_id`.
+    ///
+    /// A community's post keeps its own date in `extra` (`Item.postedKeys`), so a row a
+    /// publisher took over stays while the post is in the window (`cleanup`).
     public func upsert(_ items: [Item]) throws {
+        try transaction { try upsertRows(items) }
+    }
+
+    /// Stores one source's fetch: its items and its `source_state` row in one transaction,
+    /// so validators are never stored without the items they describe, or the other way round.
+    public func commit(_ items: [Item], state: SourceState) throws {
+        try transaction {
+            try upsertRows(items)
+            try setSourceState(state)
+        }
+    }
+
+    private func upsertRows(_ items: [Item]) throws {
         let news = "items.kind = 'news'"
+        let takesOver = "\(news) AND excluded.kind != 'news'"
         // A key the stored row does not have is a JSON null here, which json_patch ignores.
         let kept = ["arxiv_categories", "topics"].map { "'\($0)', json_extract(items.extra, '$.\($0)')" }
         let paperExtra = "json_patch(excluded.extra, json_object(\(kept.joined(separator: ", "))))"
@@ -115,17 +154,20 @@ public actor Store {
             AND excluded.source NOT IN (\(communities))
             """
         let owned = { (column: String) in
-            "\(column) = CASE WHEN \(publisherTakesOver) THEN excluded.\(column) ELSE items.\(column) END"
+            "\(column) = CASE WHEN \(publisherTakesOver) OR \(takesOver) THEN excluded.\(column) ELSE items.\(column) END"
         }
         let refresh = """
             DO UPDATE SET
                 fetched_at = excluded.fetched_at,
-                score = CASE WHEN \(news) THEN COALESCE(excluded.score, items.score) ELSE excluded.score END,
+                score = CASE WHEN \(takesOver) THEN excluded.score
+                    WHEN \(news) THEN COALESCE(excluded.score, items.score) ELSE excluded.score END,
                 extra = CASE
+                    WHEN \(takesOver) THEN excluded.extra
                     WHEN \(news) THEN json_patch(items.extra, excluded.extra)
                     WHEN items.kind = 'paper' THEN \(paperExtra)
                     ELSE excluded.extra END,
-                \(["source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
+                \(["id", "kind", "source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
+            WHERE items.kind = excluded.kind OR \(news)
             """
         let sql = """
             INSERT INTO items (id, kind, source, title, url, summary, published_at, score, extra, fetched_at, saved, cluster_id, saved_at)
@@ -133,17 +175,23 @@ public actor Store {
             ON CONFLICT(url) \(refresh)
             ON CONFLICT(id) \(refresh)
             """
-        try run("BEGIN")
+        for item in items {
+            var fields = item.extra
+            if let key = Item.postedKeys[item.source] { fields[key] = String(item.publishedAt.timeIntervalSince1970) }
+            let extra = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+            try run(sql, [
+                item.id, item.kind.rawValue, item.source, item.title, item.url, item.summary,
+                item.publishedAt.timeIntervalSince1970, item.score, extra,
+                item.fetchedAt.timeIntervalSince1970, item.saved, item.clusterID,
+                item.saved ? item.fetchedAt.timeIntervalSince1970 : nil,
+            ])
+        }
+    }
+
+    private func transaction(_ body: () throws -> Void) throws {
+        try run("BEGIN IMMEDIATE")
         do {
-            for item in items {
-                let extra = String(decoding: try JSONEncoder().encode(item.extra), as: UTF8.self)
-                try run(sql, [
-                    item.id, item.kind.rawValue, item.source, item.title, item.url, item.summary,
-                    item.publishedAt.timeIntervalSince1970, item.score, extra,
-                    item.fetchedAt.timeIntervalSince1970, item.saved, item.clusterID,
-                    item.saved ? item.fetchedAt.timeIntervalSince1970 : nil,
-                ])
-            }
+            try body()
             try run("COMMIT")
         } catch {
             try? run("ROLLBACK")
@@ -153,6 +201,12 @@ public actor Store {
 
     /// Deletes unsaved items that fell out of the window. Returns how many were deleted.
     ///
+    /// A news row goes when its date and the date of every community post on it
+    /// (`Item.postedKeys`) are older than the window: a publisher's row that a community
+    /// links to stays while the post is in the window, so the community's next fetch merges
+    /// into it instead of storing a row of its own, and once both are out neither source
+    /// returns it again.
+    ///
     /// For repositories the window is the current trending snapshot, not 30 days: an
     /// unsaved repository goes as soon as a newer snapshot does not contain it, and stays
     /// as long as it is trending, however long ago it was first seen.
@@ -161,7 +215,7 @@ public actor Store {
         try run(
             """
             DELETE FROM items WHERE saved = 0 AND (
-                (kind != 'repo' AND published_at < ?)
+                (kind != 'repo' AND MAX(published_at, \(Self.postedDates)) < ?)
                 OR (kind = 'repo' AND fetched_at < \(Self.snapshot))
             )
             """,
@@ -169,6 +223,9 @@ public actor Store {
         )
         return Int(sqlite3_changes(db))
     }
+
+    private static let postedDates = Item.postedKeys.values.sorted()
+        .map { "COALESCE(CAST(json_extract(extra, '$.\($0)') AS REAL), 0)" }.joined(separator: ", ")
 
     /// `fetched_at` of the newest trending snapshot. One fetch stamps every repository it
     /// returns with the same time, and a 304 writes nothing, so the newest rows are exactly
@@ -180,17 +237,24 @@ public actor Store {
     ///
     /// Only the current snapshot counts, so a repository that left the page (kept because
     /// it is saved) or left only this period's page (no `stars_<period>` key any more) is
-    /// not listed. A snapshot from before the 30 day window is not shown at all.
+    /// not listed. A snapshot the pages last confirmed (a fetch that answered, 304
+    /// included) before the 30 day window is not shown at all.
     public func repos(period: Period, now: Date = Date()) throws -> [Item] {
         let gained = "CAST(json_extract(extra, '$.stars_\(period.rawValue)') AS INTEGER)"
+        let confirmed = "(SELECT last_fetch FROM source_state WHERE source = '\(GitHubTrendingAdapter.name)')"
         return try items(
             """
-            WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) AND fetched_at >= ?
+            WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) AND MAX(fetched_at, COALESCE(\(confirmed), 0)) >= ?
                 AND \(gained) IS NOT NULL AND \(Self.enabled)
             ORDER BY \(gained) DESC, score DESC LIMIT ?
             """,
             [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit]
         )
+    }
+
+    /// Every repository of the current trending snapshot, whatever its periods or age.
+    public func trending() throws -> [Item] {
+        try items("WHERE kind = 'repo' AND fetched_at = \(Self.snapshot)")
     }
 
     /// Papers view: the most upvoted papers of the period, best first, at most
@@ -313,10 +377,16 @@ public actor Store {
         return sqlite3_changes(db) > 0
     }
 
-    /// Replaces an item's `extra`. Returns false when no item has this id.
+    /// Writes a paper's `topics`, and its `arxiv_categories` when given, in SQLite: every
+    /// other key of `extra` stays as stored, also one written since the paper was read.
+    /// Returns false when no item has this id.
     @discardableResult
-    public func setExtra(_ extra: [String: String], id: String) throws -> Bool {
-        try run("UPDATE items SET extra = ? WHERE id = ?", [String(decoding: try JSONEncoder().encode(extra), as: UTF8.self), id])
+    public func setLabels(topics: String, categories: String?, id: String) throws -> Bool {
+        if let categories {
+            try run("UPDATE items SET extra = json_set(extra, '$.topics', ?, '$.arxiv_categories', ?) WHERE id = ?", [topics, categories, id])
+        } else {
+            try run("UPDATE items SET extra = json_set(extra, '$.topics', ?) WHERE id = ?", [topics, id])
+        }
         return sqlite3_changes(db) > 0
     }
 
@@ -350,25 +420,21 @@ public actor Store {
     }
 
     public func setShownTopics(_ topics: Set<Topic>) throws {
-        try run("BEGIN")
-        do {
+        try transaction {
             try run("DELETE FROM shown_topics")
             for topic in topics { try run("INSERT INTO shown_topics VALUES (?)", [topic.rawValue]) }
-            try run("COMMIT")
-        } catch {
-            try? run("ROLLBACK")
-            throw error
         }
     }
 
     public func sourceState(for source: String) throws -> SourceState? {
-        try run("SELECT source, etag, last_modified, last_fetch FROM source_state WHERE source = ?", [source]) { row in
+        try run("SELECT source, etag, last_modified, last_fetch, owed FROM source_state WHERE source = ?", [source]) { row in
             SourceState(
                 source: Self.text(row, 0) ?? source,
                 etag: Self.text(row, 1),
                 lastModified: Self.text(row, 2),
                 lastFetch: sqlite3_column_type(row, 3) == SQLITE_NULL
-                    ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 3))
+                    ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 3)),
+                owed: (Self.text(row, 4) ?? "").split(separator: " ").map(String.init)
             )
         }.first
     }
@@ -376,11 +442,14 @@ public actor Store {
     public func setSourceState(_ state: SourceState) throws {
         try run(
             """
-            INSERT INTO source_state (source, etag, last_modified, last_fetch) VALUES (?, ?, ?, ?)
+            INSERT INTO source_state (source, etag, last_modified, last_fetch, owed) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(source) DO UPDATE SET
-                etag = excluded.etag, last_modified = excluded.last_modified, last_fetch = excluded.last_fetch
+                etag = excluded.etag, last_modified = excluded.last_modified, last_fetch = excluded.last_fetch,
+                owed = excluded.owed
             """,
-            [state.source, state.etag, state.lastModified, state.lastFetch?.timeIntervalSince1970]
+            // Days and URLs hold no space.
+            [state.source, state.etag, state.lastModified, state.lastFetch?.timeIntervalSince1970,
+             state.owed.isEmpty ? nil : state.owed.joined(separator: " ")]
         )
     }
 
@@ -391,7 +460,9 @@ public actor Store {
             "SELECT id, kind, source, title, url, summary, published_at, score, extra, fetched_at, saved, cluster_id FROM items \(tail)",
             args
         ) { row in
-            let extra = Self.text(row, 8).flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) }
+            var extra = Self.text(row, 8).flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) }
+            // The post dates are the store's own, for cleanup only.
+            for key in Item.postedKeys.values { extra?[key] = nil }
             return Item(
                 id: Self.text(row, 0) ?? "",
                 kind: Kind(rawValue: Self.text(row, 1) ?? "") ?? .news,
@@ -413,12 +484,12 @@ public actor Store {
         sqlite3_column_text(row, column).map { String(cString: $0) }
     }
 
-    private func run(_ sql: String, _ args: [Any?] = []) throws {
+    func run(_ sql: String, _ args: [Any?] = []) throws {
         _ = try run(sql, args) { _ in () }
     }
 
     /// Prepares `sql`, binds `args` (String, Int, Double, Bool or nil) and maps every row.
-    private func run<T>(_ sql: String, _ args: [Any?], row: (OpaquePointer) -> T) throws -> [T] {
+    func run<T>(_ sql: String, _ args: [Any?], row: (OpaquePointer) -> T) throws -> [T] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw lastError()
@@ -427,14 +498,16 @@ public actor Store {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (offset, arg) in args.enumerated() {
             let index = Int32(offset + 1)
+            let result: Int32
             switch arg {
-            case let value as String: sqlite3_bind_text(statement, index, value, -1, transient)
-            case let value as Int: sqlite3_bind_int64(statement, index, Int64(value))
-            case let value as Double: sqlite3_bind_double(statement, index, value)
-            case let value as Bool: sqlite3_bind_int64(statement, index, value ? 1 : 0)
-            case nil: sqlite3_bind_null(statement, index)
+            case let value as String: result = sqlite3_bind_text(statement, index, value, -1, transient)
+            case let value as Int: result = sqlite3_bind_int64(statement, index, Int64(value))
+            case let value as Double: result = sqlite3_bind_double(statement, index, value)
+            case let value as Bool: result = sqlite3_bind_int64(statement, index, value ? 1 : 0)
+            case nil: result = sqlite3_bind_null(statement, index)
             default: throw StoreError(description: "unsupported bind value: \(String(describing: arg))")
             }
+            guard result == SQLITE_OK else { throw lastError() }
         }
         var rows: [T] = []
         while true {

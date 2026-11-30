@@ -6,12 +6,18 @@ public struct SourceState: Sendable, Codable, Equatable {
     public var etag: String?
     public var lastModified: String?
     public var lastFetch: Date?
+    /// What the source still owes from earlier fetches: requests that failed and are
+    /// tried again (Hugging Face days, Anthropic article URLs). Empty for most sources.
+    public var owed: [String]
 
-    public init(source: String, etag: String? = nil, lastModified: String? = nil, lastFetch: Date? = nil) {
+    public init(
+        source: String, etag: String? = nil, lastModified: String? = nil, lastFetch: Date? = nil, owed: [String] = []
+    ) {
         self.source = source
         self.etag = etag
         self.lastModified = lastModified
         self.lastFetch = lastFetch
+        self.owed = owed
     }
 }
 
@@ -21,11 +27,15 @@ public struct FetchResult: Sendable, Equatable {
     public var items: [Item]
     public var etag: String?
     public var lastModified: String?
+    /// Requests that failed in this fetch and in earlier ones and are still worth asking
+    /// again; stored as `SourceState.owed` and handed back on the next fetch.
+    public var owed: [String]
 
-    public init(items: [Item], etag: String? = nil, lastModified: String? = nil) {
+    public init(items: [Item], etag: String? = nil, lastModified: String? = nil, owed: [String] = []) {
         self.items = items
         self.etag = etag
         self.lastModified = lastModified
+        self.owed = owed
     }
 }
 

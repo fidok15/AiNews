@@ -9,7 +9,8 @@ import Foundation
 /// The store relies on both: rows of the newest `fetchedAt` are the current snapshot
 /// (`Store.repos`), older unsaved ones are removed by cleanup.
 public struct GitHubTrendingAdapter: SourceAdapter {
-    public let source = "github_trending"
+    static let name = "github_trending"
+    public let source = name
     private let now: @Sendable () -> Date
 
     /// `now` is injectable so tests are deterministic.

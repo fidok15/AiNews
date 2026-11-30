@@ -57,6 +57,10 @@ public struct Item: Sendable, Codable, Equatable {
     /// community links to carries that key, so the community counts as one of its sources.
     public static let discussionKeys = ["hackernews": "hn_url", "lobsters": "lobsters_url"]
 
+    /// Each community's key in `extra` for when its post was made (seconds since 1970). The
+    /// store adds it, so a row a publisher owns keeps the post's date (`Store.cleanup`).
+    public static let postedKeys = ["hackernews": "hn_posted_at", "lobsters": "lobsters_posted_at"]
+
     /// Stable id for a canonical key (arXiv id for papers, normalised URL for news and
     /// repositories):
     /// the first 16 hex characters of its SHA-256.

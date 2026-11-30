@@ -344,14 +344,17 @@ private func community(points: Int, comments: Int) -> Item {
             #expect(row.extra == lobsters.extra)
         }
     }
-    // A paper with the url of a story is not a publisher of news: the story stays the community's.
+    // A paper with the url of a story is not a publisher of news: it takes the row as a
+    // paper (aStoryNeverOverwritesARepositoryOrAPaperAtTheSameURL), never as the story's publisher.
     try await withStore { store in
         try await store.upsert([lobsters])
-        try await store.upsert([Item(
+        let paper = Item(
             id: Item.makeID(canonicalKey: "2611.00001"), kind: .paper, source: "hf_papers", title: "A paper",
-            url: articleURL, publishedAt: now, score: 40, fetchedAt: now)])
-        let row = try #require(try await store.item(id: lobsters.id))
-        #expect(row.source == "lobsters" && row.title == lobsters.title)
+            url: articleURL, publishedAt: now, score: 40, fetchedAt: now)
+        try await store.upsert([paper])
+        #expect(try await store.item(id: lobsters.id) == nil)
+        #expect(try await store.item(id: paper.id) == paper)
+        #expect(try await store.news(period: .weekly, now: now).isEmpty)
     }
 }
 
@@ -453,4 +456,56 @@ private func community(points: Int, comments: Int) -> Item {
     store = try Store(path: path)
     try await store.setSaved(true, id: "c", now: now)
     #expect(try await store.saved().map(\.id) == ["c", "b", "a"])
+}
+
+/// One url, two kinds: a story that links to a trending repository or an arXiv abstract
+/// never changes the repository's or the paper's row. In the other order the repository
+/// or the paper takes the story's row over, so it is listed where it belongs.
+@Test func aStoryNeverOverwritesARepositoryOrAPaperAtTheSameURL() async throws {
+    let repoURL = "https://github.com/o/r", paperURL = "https://arxiv.org/abs/2401.00001"
+    let repo = Item(
+        id: Item.makeID(canonicalKey: repoURL), kind: .repo, source: "github_trending", title: "o/r",
+        url: repoURL, summary: "A repository", publishedAt: now, score: 5000,
+        extra: ["stars_total": "5000", "stars_daily": "300"], fetchedAt: now
+    )
+    let paper = Item(
+        id: Item.makeID(canonicalKey: "2401.00001"), kind: .paper, source: "hf_papers", title: "A paper",
+        url: paperURL, publishedAt: now, score: 40, extra: ["arxiv_id": "2401.00001"], fetchedAt: now
+    )
+    func story(_ url: String) -> Item {
+        Item(
+            id: Item.makeID(canonicalKey: url), kind: .news, source: "hackernews", title: "Show HN: \(url)",
+            url: url, publishedAt: now.addingTimeInterval(-3600), score: 250,
+            extra: ["hn_url": "https://news.ycombinator.com/item?id=1", "hn_points": "250"],
+            fetchedAt: now.addingTimeInterval(60)
+        )
+    }
+    try await withStore { store in
+        try await store.upsert([repo, paper])
+        try await store.upsert([story(repoURL), story(paperURL)])
+        #expect(try await store.item(id: repo.id) == repo)
+        #expect(try await store.item(id: paper.id) == paper)
+        #expect(try await store.items(since: .distantPast).count == 2)
+        #expect(try await store.repos(period: .daily, now: now).map(\.id) == [repo.id])
+    }
+    try await withStore { store in
+        let stories = [story(repoURL), story(paperURL)]
+        try await store.upsert(stories)
+        try await store.setSaved(true, id: stories[0].id, now: now)
+        try await store.upsert([repo, paper])
+        var pinned = repo
+        pinned.saved = true
+        #expect(try await store.item(id: repo.id) == pinned)
+        #expect(try await store.item(id: paper.id) == paper)
+        #expect(try await store.item(id: stories[1].id) == nil)
+        #expect(try await store.items(since: .distantPast).count == 2)
+        #expect(try await store.saved().map(\.id) == [repo.id])
+    }
+}
+
+/// A value SQLite cannot bind is an error, not a statement run with a missing value.
+@Test func aBindFailureIsAnError() async throws {
+    try await withStore { store in
+        await #expect(throws: StoreError.self) { try await store.run("SELECT ?", ["a", "b"]) }
+    }
 }

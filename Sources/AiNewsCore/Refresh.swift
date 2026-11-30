@@ -27,8 +27,9 @@ public struct RefreshSummary: Sendable, Equatable {
         }
     }
 
-    /// One entry per adapter that is on, in the order the adapters were given. A source the
-    /// user turned off has no entry: it was not requested.
+    /// One entry per adapter that is on, in the order the adapters were given; a source
+    /// turned on during the refresh comes after them (the follow-up). A source the user
+    /// turned off, before or during the refresh, has no entry.
     public var sources: [SourceResult]
     /// Unsaved items deleted because they fell out of the window.
     public var removed: Int
@@ -38,15 +39,29 @@ public struct RefreshSummary: Sendable, Equatable {
     public var categoriesError: String? = nil
 }
 
+/// Thrown by `Refresh.run` when another refresh of the same database is running, in this
+/// process or another (the app and the CLI).
+public struct RefreshBusy: Error, CustomStringConvertible, Equatable {
+    public init() {}
+    public var description: String { "a refresh is already running (the app or another ainews); try again when it ends" }
+}
+
 public enum Refresh {
     /// Fetches every adapter concurrently, stores what they return, cleans up, labels the
     /// papers, reclusters.
     ///
+    /// One refresh of a database at a time, across processes (the app and the CLI): a
+    /// second one throws `RefreshBusy` before it requests anything (`lock`).
+    ///
     /// Sources in `Store.disabledSources()` are left out before anything is requested, and
-    /// with Hugging Face Papers off the arXiv categories lookup does not run either.
+    /// with Hugging Face Papers off the arXiv categories lookup does not run either. A
+    /// source turned off during the refresh gets no further request from it and its answer
+    /// is not stored (`WhileOn`); one turned on during it is fetched by a follow-up pass
+    /// before this call returns.
     ///
     /// A source that fails is recorded in the summary and skipped: the other sources are
-    /// unaffected and its `source_state` row is left as it was. Only a store failure during
+    /// unaffected and its `source_state` row is left as it was. A source's items and its
+    /// `source_state` row are stored in one transaction. Only a store failure during
     /// cleanup or reclustering throws. `progress` hears each source as it finishes, before
     /// cleanup, labelling and `windowCount`.
     public static func run(
@@ -56,29 +71,78 @@ public enum Refresh {
         now: Date = Date(),
         progress: @Sendable (RefreshSummary.SourceResult) -> Void = { _ in }
     ) async throws -> RefreshSummary {
+        let lock = try lock(store.path)
+        defer { close(lock) }
+        var summary = RefreshSummary(sources: [], removed: 0)
+        var off = try await store.disabledSources()
+        var adapters = adapters
+        while true {
+            let pass = try await pass(
+                store: store, http: http, adapters: adapters.filter { !off.contains($0.source) }, now: now, progress: progress)
+            summary.sources += pass.sources
+            summary.removed += pass.removed
+            summary.categoriesError = pass.categoriesError ?? summary.categoriesError
+            // Turned on during the pass: fetched now, not on the next refresh.
+            let stillOff = try await store.disabledSources()
+            adapters = adapters.filter { off.contains($0.source) && !stillOff.contains($0.source) }
+            guard !adapters.isEmpty else { return summary }
+            off = stillOff
+        }
+    }
+
+    /// Takes the refresh lock of the database at `path`: an advisory lock (`flock`) on a
+    /// file next to it. The kernel releases it when the descriptor is closed, and when the
+    /// process ends, a crash included, so it is never left held. Throws `RefreshBusy` when
+    /// another refresh holds it, in this process or another.
+    private static func lock(_ path: String) throws -> Int32 {
+        let descriptor = open(path + ".refresh", O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else {
+            throw StoreError(description: "cannot open the refresh lock: \(String(cString: strerror(errno)))")
+        }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let busy = errno == EWOULDBLOCK
+            let message = String(cString: strerror(errno))
+            close(descriptor)
+            if busy { throw RefreshBusy() }
+            throw StoreError(description: "cannot take the refresh lock: \(message)")
+        }
+        return descriptor
+    }
+
+    /// One pass over `adapters`, all of them on when it starts.
+    private static func pass(
+        store: Store,
+        http: HTTPClient,
+        adapters: [any SourceAdapter],
+        now: Date,
+        progress: @Sendable (RefreshSummary.SourceResult) -> Void
+    ) async throws -> RefreshSummary {
         // Rounded down to the start of its UTC day; cleanup below uses the same cutoff.
         let since = Constants.windowStart(now: now)
-        let off = try await store.disabledSources()
-        let adapters = adapters.filter { !off.contains($0.source) }
-        let sources = await withTaskGroup(of: (Int, RefreshSummary.SourceResult).self) { group in
+        let sources = await withTaskGroup(of: (Int, RefreshSummary.SourceResult)?.self) { group in
             for (index, adapter) in adapters.enumerated() {
                 group.addTask {
                     let source = adapter.source
+                    let isOff = { (try? await store.disabledSources().contains(source)) == true }
                     do {
                         let state = try await store.sourceState(for: source)
-                        let result = try await adapter.fetch(since: since, http: http, state: state)
-                        try await store.upsert(Canonical.items(result.items))
-                        try await store.setSourceState(SourceState(
-                            source: source, etag: result.etag, lastModified: result.lastModified, lastFetch: now
+                        let result = try await adapter.fetch(
+                            since: since, http: WhileOn(http: http, store: store, source: source), state: state)
+                        // Turned off meanwhile: as if it had been off, its state stays as it was.
+                        if await isOff() { return nil }
+                        try await store.commit(Canonical.items(result.items), state: SourceState(
+                            source: source, etag: result.etag, lastModified: result.lastModified, lastFetch: now,
+                            owed: result.owed
                         ))
                         return (index, .init(source: source, itemCount: result.items.count, error: nil))
                     } catch {
+                        if await isOff() { return nil }
                         return (index, .init(source: source, itemCount: nil, error: retries(reason(error))))
                     }
                 }
             }
             var results: [(Int, RefreshSummary.SourceResult)] = []
-            for await result in group {
+            for await case let result? in group {
                 progress(result.1)
                 results.append(result)
             }
@@ -86,14 +150,23 @@ public enum Refresh {
         }
 
         let removed = try await store.cleanup(now: now)
-        // The categories lookup belongs to the papers: no papers come in while they are off.
-        let categoriesError = off.contains(HFPapersAdapter().source) ? nil : try await labelPapers(store: store, http: http)
+        // The categories lookup belongs to the papers: no papers come in while they are off,
+        // and turned off during the lookup, arXiv gets no further request.
+        let papers = HFPapersAdapter().source
+        var categoriesError: String?
+        if try await !store.disabledSources().contains(papers) {
+            categoriesError = try await labelPapers(store: store, http: WhileOn(http: http, store: store, source: papers))
+            if try await store.disabledSources().contains(papers) { categoriesError = nil }
+        }
         let items = try await store.items(since: since)
+        // In the window: news and papers by date, repositories by the current snapshot,
+        // which can be older than the window or leave out a recently seen saved one.
+        let window = items.filter { $0.kind != .repo } + (try await store.trending())
         let counted = sources.map { result in
             guard result.error == nil else { return result }
             let key = Item.discussionKeys[result.source]
             var counted = result
-            counted.windowCount = items.count { item in
+            counted.windowCount = window.count { item in
                 item.source == result.source || key.map { item.extra[$0] != nil } == true
             }
             return counted
@@ -104,6 +177,19 @@ public enum Refresh {
         }
         return RefreshSummary(sources: counted, removed: removed, categoriesError: categoriesError)
     }
+
+    /// The client one source fetches through: before each request it checks that the source
+    /// is still on, so a source turned off during a refresh gets no further request.
+    private struct WhileOn: HTTPClient {
+        let http: HTTPClient, store: Store, source: String
+
+        func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+            guard try await !store.disabledSources().contains(source) else { throw TurnedOff() }
+            return try await http.get(url, etag: etag, lastModified: lastModified)
+        }
+    }
+
+    private struct TurnedOff: Error {}
 
     /// Gives every stored paper its `topics` (`Topic.label`), after fetching arXiv's
     /// categories for the papers that have none yet: once per paper, newest first.
@@ -118,13 +204,14 @@ public enum Refresh {
         let (found, error) = unknown.isEmpty ? ([:], nil) : await ArxivCategories.fetch(ids: unknown, http: http)
         for paper in papers {
             var labelled = paper
-            if let categories = paper.extra["arxiv_id"].flatMap({ found[$0] }) {
-                labelled.extra["arxiv_categories"] = categories
-            }
-            labelled.extra["topics"] = Topic
+            let categories = paper.extra["arxiv_id"].flatMap { found[$0] }
+            if let categories { labelled.extra["arxiv_categories"] = categories }
+            let topics = Topic
                 .label(title: paper.title, summary: paper.summary, categories: labelled.arxivCategories)
                 .map(\.rawValue).joined(separator: ",")
-            if labelled.extra != paper.extra { try await store.setExtra(labelled.extra, id: paper.id) }
+            if topics != paper.extra["topics"] || categories != nil {
+                try await store.setLabels(topics: topics, categories: categories, id: paper.id)
+            }
         }
         return error.map(retries)
     }

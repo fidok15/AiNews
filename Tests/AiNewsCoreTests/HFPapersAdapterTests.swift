@@ -163,3 +163,24 @@ private func state(lastFetch: Date?) -> SourceState {
     #expect(result.items[0].summary == nil && result.items[0].score == nil)
     #expect(result.items[0].extra == ["arxiv_id": "2611.00001", "hf_url": "https://huggingface.co/papers/2611.00001"])
 }
+
+/// A day that failed is owed: asked again on later fetches until it answers, however old,
+/// and forgotten once it leaves the window.
+@Test func hfAFailedDayIsAskedAgainUntilItAnswers() async throws {
+    var http = FakeHTTP(["2026-11-21": .status(500), "2026-11-22": .transportError, "2026-11-26": .body(fixture)])
+    let first = try await adapter.fetch(since: since, http: http, state: nil)
+    #expect(first.owed == ["2026-11-21", "2026-11-22"])
+
+    // An hour later: the recent days as usual, plus the owed ones, one of which fails again.
+    let later = SourceState(source: "hf_papers", lastFetch: now.addingTimeInterval(-3600), owed: first.owed)
+    http = FakeHTTP(["2026-11-22": .status(503)])
+    let second = try await adapter.fetch(since: since, http: http, state: later)
+    #expect(await http.days == ["2026-11-21", "2026-11-22", "2026-11-25", "2026-11-26", "2026-11-27"])
+    #expect(second.owed == ["2026-11-22"])
+
+    // Out of the window: not asked again.
+    http = FakeHTTP()
+    let third = try await adapter.fetch(since: date("2026-11-23T00:00:00Z"), http: http, state: later)
+    #expect(await http.days == ["2026-11-25", "2026-11-26", "2026-11-27"])
+    #expect(third.owed == [])
+}

@@ -19,9 +19,12 @@ public struct AnthropicAdapter: SourceAdapter {
     public init() {}
 
     public func fetch(since: Date, http: HTTPClient, state: SourceState?) async throws -> FetchResult {
+        let owed = state?.owed ?? []
         let sitemap = try await http.get(Self.sitemapURL, etag: state?.etag, lastModified: state?.lastModified)
+        // Unchanged, but articles that failed before are still owed.
         if sitemap.notModified {
-            return FetchResult(items: [], etag: state?.etag, lastModified: state?.lastModified)
+            let (items, stillOwed) = await open(owed.compactMap(URL.init(string:)), since: since, http: http)
+            return FetchResult(items: items, etag: state?.etag, lastModified: state?.lastModified, owed: stillOwed)
         }
         guard sitemap.status == 200 else {
             throw ScrapeError("the sitemap answered HTTP \(sitemap.status)")
@@ -35,22 +38,35 @@ public struct AnthropicAdapter: SourceAdapter {
         // `lastFetch` stands in: pages not modified since the previous fetch are not reopened.
         var cutoff = since
         if let lastFetch = state?.lastFetch { cutoff = max(since, lastFetch - Self.lastmodSlack) }
-        let changed = entries.filter { $0.lastmod >= cutoff }
-            .sorted { $0.lastmod > $1.lastmod }
+        let changed = entries.filter { $0.lastmod >= cutoff }.sorted { $0.lastmod > $1.lastmod }.map(\.url)
+        // Owed articles first, while the sitemap lists them in the window; then what changed.
+        let listed = Set(entries.filter { $0.lastmod >= since }.map(\.url.absoluteString))
+        var seen = Set<URL>()
+        let urls = (owed.filter(listed.contains).compactMap(URL.init(string:)) + changed)
+            .filter { seen.insert($0).inserted }
             .prefix(Self.maxArticleFetches)
+        let (items, stillOwed) = await open(Array(urls), since: since, http: http)
+        return FetchResult(items: items, etag: sitemap.etag, lastModified: sitemap.lastModified, owed: stillOwed)
+    }
 
+    /// Opens the article pages. A page that is gone (404, 410) or has no publication date
+    /// (an index page) is skipped; one that failed otherwise (no answer, 429, 5xx) is owed.
+    private func open(_ urls: [URL], since: Date, http: HTTPClient) async -> (items: [Item], owed: [String]) {
         let now = Date()
         var items: [Item] = []
-        for entry in changed {
-            let page = try await http.get(entry.url)
-            // A page that is gone or has no publication date (an index page) is skipped.
+        var owed: [String] = []
+        for url in urls {
+            guard let page = try? await http.get(url), page.status == 200 || page.status == 404 || page.status == 410 else {
+                owed.append(url.absoluteString)
+                continue
+            }
             guard page.status == 200,
-                let item = Self.item(url: entry.url, html: String(decoding: page.body, as: UTF8.self), fetchedAt: now),
+                let item = Self.item(url: url, html: String(decoding: page.body, as: UTF8.self), fetchedAt: now),
                 item.publishedAt >= since
             else { continue }
             items.append(item)
         }
-        return FetchResult(items: items, etag: sitemap.etag, lastModified: sitemap.lastModified)
+        return (items, owed)
     }
 
     /// Article entries: `/news/<slug>` with a `lastmod`. Index pages (`/news`,
