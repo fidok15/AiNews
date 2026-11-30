@@ -109,8 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 alert("AiNews was updated to \(installed)", "Quit AiNews and start it again to use the new version.")
             } else {
                 // The last line is the error, and it says what to do (the earlier lines are progress).
-                let error = output.split(separator: "\n").last.map(String.init)
-                alert("AiNews could not update",
+                let error = output.split(separator: "\n").last.map { String($0).replacing("AiNews installer: ", with: "") }
+                // 3: no release is published yet (install.sh), which is not a failure.
+                alert(status == 3 ? "No update available" : "AiNews could not update",
                       error ?? "The updater stopped with code \(status). Run ainews update in Terminal to see why.")
             }
         }
@@ -144,8 +145,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return (status, output.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// After an update from the menu, the new app says which version it is.
+    /// After an update from the menu, the new app says which version it is. When the new
+    /// app did not start, the updater put this one back and started it with the reason.
     private func announceUpdate() {
+        let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--update-failed") {
+            UserDefaults.standard.removeObject(forKey: Self.updateFromKey)
+            return alert("AiNews could not update", arguments.dropFirst(flag + 1).first ?? "The new version did not start.")
+        }
         guard let from = UserDefaults.standard.string(forKey: Self.updateFromKey) else { return }
         UserDefaults.standard.removeObject(forKey: Self.updateFromKey)
         guard from != Constants.version else { return }

@@ -32,10 +32,23 @@ os=$(sw_vers -productVersion)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
+# Exit status 3: no release to install yet. Not an error of the app or the connection;
+# the menu bar app says "No update available" for it.
 fetch() {
-    # HTTPS only, also after GitHub's redirect to its download host.
-    curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$work/$1" "$releases/latest/download/$1" ||
-        fail "Could not download $1 from $releases. Check your connection and try again."
+    # HTTPS only, also after GitHub's redirect to its download host. No -f: the status
+    # code tells a missing release (404) from a server error.
+    status=0
+    code=$(curl -sL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$work/$1" -w '%{http_code}' \
+        "$releases/latest/download/$1") || status=$?
+    case $status:$code in
+        0:2??) ;;
+        0:000) ;; # file:// has no status code
+        0:404 | 37:*) # 37: file:// has no such file, the local 404
+            printf 'AiNews installer: %s\n' "No AiNews release is published yet, so there is nothing to install." >&2
+            exit 3 ;;
+        *:000) fail "Could not reach ${releases%%/fidok15*} to download $1. Check your internet connection and try again." ;;
+        *) fail "Downloading $1 failed with HTTP $code. Nothing was installed. Try again later." ;;
+    esac
 }
 echo "Downloading the newest AiNews release..."
 fetch AiNews.zip
