@@ -55,11 +55,19 @@ struct Theme: Equatable, Sendable {
     func chipFill(_ tint: Hex) -> Hex { chipBase.under(tint, chipTint) }
     /// What a chip shows with `glass` behind it.
     func chip(_ tint: Hex, on glass: Hex) -> Hex { glass.under(chipFill(tint), chipOpacity) }
-    func chipText(_ tint: Hex) -> Hex { tint.under(ink, chipInk) }
+    /// The tint pulled towards the ink by `chipInk`, and further, in steps of 0.05, while
+    /// it stays under 4.5:1 on the chip's fill. Every source and topic tint passes at
+    /// `chipInk`; only a pale tint such as JavaScript's yellow on light goes further. The
+    /// fill is opaque (`chipOpacity` 1), so the glass behind it does not change the ratio.
+    func chipText(_ tint: Hex) -> Hex {
+        var pull = chipInk
+        while pull < 1, tint.under(ink, pull).contrast(chipFill(tint)) < 4.5 { pull += 0.05 }
+        return tint.under(ink, min(pull, 1))
+    }
 }
 
 /// One tint per source, the same everywhere it appears. Hacker News is orange. A
-/// language chip is `neutral` with the language's own colour in a dot.
+/// language chip is tinted with the language's GitHub colour.
 enum Tint {
     static let neutral: Hex = 0x8E8E93
     static let hackerNews: Hex = 0xF26522
@@ -76,14 +84,15 @@ enum Tint {
     ]
 
     static func source(_ source: String) -> Hex { sources[source] ?? neutral }
-    /// A language's GitHub colour (`Languages`), drawn as the dot before its name. The
-    /// chip around the name is `neutral`, so the lettering never depends on the colour.
+    /// A language's GitHub colour (`Languages`), the tint of its chip, which goes through
+    /// the same `chipFill` and `chipText` as a source's. A language not in the table gets
+    /// the neutral chip.
     static func language(_ language: String) -> Hex { Languages.colors[language] ?? neutral }
 
     /// A topic keeps one tint, picked from the key itself so new topics need no entry here.
     private static let topics: [Hex] = [0x5B6CF0, 0x19A37F, 0xE5484D, 0xD9A400, 0x9B6BE8, 0x1E9BF0, 0xC8704F]
     static func topic(_ key: String) -> Hex { topics[key.unicodeScalars.reduce(0) { $0 + Int($1.value) } % topics.count] }
-    static var all: [Hex] { Array(sources.values) + topics + [neutral] }
+    static var all: [Hex] { Array(sources.values) + topics + Array(Languages.colors.values) + [neutral] }
 }
 
 private struct ThemeKey: EnvironmentKey {

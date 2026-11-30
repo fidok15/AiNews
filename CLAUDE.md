@@ -728,8 +728,9 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   end of the line. A topic chip on a row ticks only its label; the same chip
   again, when it is the only one ticked, shows all. Escape also clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
-  in the period, total stars. The language chip is the neutral chip with a dot in
-  the language's GitHub colour before the name, as on GitHub, also in Saved.
+  in the period, total stars. The language chip is tinted with the language's GitHub
+  colour by the same chip rule as a source chip (no dot), also in Saved; a language
+  missing from the table gets the neutral chip.
 - Saved: three sections in the tabs' order, News, Papers, GitHub
   (`AppModel.savedSections`), each headed by the tab's symbol, its name and the
   count (`SectionHeader`: plain text in the list, not pinned, no fill, a VoiceOver
@@ -780,12 +781,17 @@ the system focus colour (rules 10, 11), unless an accent is picked (Appearance).
 chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
 near-black with its tint at 30% in dark) and is lettered in the tint pulled
 towards the ink, so what the glass shows behind it does not decide whether it
-can be read. One tint per source still tells the sources apart. A language's
+can be read. One tint per source still tells the sources apart. When the tint pulled
+by `chipInk` is under 4.5:1 on its fill, `Theme.chipText` pulls it further towards the
+ink in steps of 0.05 until it passes; no source or topic tint needs that, only pale
+language colours on light (JavaScript, Batchfile, Roff, SystemVerilog). A language's
 colour is GitHub's (`Languages.swift`: 70 languages copied from Linguist's
 `languages.yml` `color` field on 2026-11-30, no request at run time; others get the
-neutral grey). It is only a dot with a hairline, never lettering or a fill, because
-many of those colours (JavaScript's yellow) fail 4.5:1 as either; the name sits on the
-neutral chip. To add a language, copy its value from Linguist, never from memory.
+neutral grey), and it is the tint of the language's chip, which `Tint.all` includes, so
+every language is held to the contrast test. Close Linguist colours stay close on the
+chip (Python and TypeScript are two pale blues on light; Go is a cyan): the chip rule
+does not spread them and no colour is invented. The accent never reaches a chip. To add
+a language, copy its value from Linguist, never from memory.
 
 Motion, all in `Motion` (`Theme.swift`). The system moves its own parts: the
 selection in both pickers, the press and hover of the glass buttons, the menu

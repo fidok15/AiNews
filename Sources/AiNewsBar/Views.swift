@@ -697,18 +697,9 @@ struct Row: View {
                 }
             case .repo:
                 if let language = item.extra["language"] {
-                    Chip(tint: Tint.neutral) {
-                        HStack(spacing: 4) {
-                            // GitHub's colour as a mark, not as text: the name keeps the
-                            // neutral chip's contrast. The hairline keeps a dark or pale
-                            // dot visible on a chip of the same lightness.
-                            Circle().fill(Tint.language(language).c)
-                                .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 0.5))
-                                .frame(width: 8, height: 8)
-                                .accessibilityHidden(true)
-                            Text(language)
-                        }
-                    }
+                    // Tinted like a source chip, so Python, TypeScript and Go are told
+                    // apart by more than a dot; the chip rule keeps the name readable.
+                    Chip(tint: Tint.language(language)) { Text(language) }
                 }
                 if model.tab != .saved, let gained = model.starsGained(item) {
                     HStack(spacing: 3) {

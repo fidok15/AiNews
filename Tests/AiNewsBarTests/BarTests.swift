@@ -24,17 +24,36 @@ import Testing
     }
 }
 
-/// A language's GitHub colour is a dot, never lettering or the fill behind it: every
-/// language is named on the neutral chip, which the test above holds to 4.5:1, so a
-/// colour such as JavaScript's yellow cannot make a name unreadable. The table is
-/// Linguist's values; a language it lacks gets the neutral colour.
-@Test func languagesKeepTheirGitHubColourAsADotOnTheNeutralChip() {
+/// A language chip is tinted with the language's GitHub colour through the same chip rule
+/// as a source, so every language in the table is held to 4.5:1 on the light and dark
+/// glass and on the solid ground, the lightest and darkest Linguist colours included
+/// (JavaScript's yellow, Lua's navy). The table is Linguist's values; a language it lacks
+/// gets the neutral chip. The accent never reaches a chip: its colours are explicit.
+@Test func everyLanguageChipIsTintedAndReadable() {
     #expect(Languages.colors.count >= 60)
     #expect(Tint.language("Python") == 0x3572A5)
     #expect(Tint.language("JavaScript") == 0xF1E05A)
     #expect(Tint.language("Swift") == 0xF05138)
     #expect(Tint.language("Brainfuck++") == Tint.neutral)
     #expect(Tint.all.contains(Tint.neutral))
+    let grounds: [(Theme, String, [Hex])] = [(.light, "light", [0x8992EC, 0xD3D0E6, Theme.light.solid]),
+                                             (.dark, "dark", [0x474E91, 0x7E7C8C, Theme.dark.solid])]
+    var worst = (ratio: Double.infinity, what: "")
+    for (theme, scheme, glass) in grounds {
+        for (language, tint) in Languages.colors {
+            for ground in glass {
+                let ratio = theme.chipText(tint).contrast(theme.chip(tint, on: ground))
+                if ratio < worst.ratio { worst = (ratio, "\(language) \(scheme)") }
+                #expect(ratio >= 4.5, "\(language) on \(scheme) \(String(ground.value, radix: 16)): \(ratio)")
+            }
+        }
+    }
+    print("worst language chip: \(worst.what) \(worst.ratio)")
+    // Python, TypeScript and Go are three blues on GitHub; their chips still differ.
+    for theme in [Theme.light, .dark] {
+        let fills = ["Python", "TypeScript", "Go"].map { theme.chipFill(Tint.language($0)) }
+        #expect(Set(fills.map(\.value)).count == 3)
+    }
 }
 
 @MainActor @Test func topicLabelsAreTickedInTheStoreAndAnyTickedLabelMatches() async throws {
