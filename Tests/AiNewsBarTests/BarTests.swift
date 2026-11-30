@@ -779,7 +779,8 @@ private struct Gate: SourceAdapter {
     let asked = await http.urls.count
     #expect(asked > 0)
 
-    let choices: [TimeInterval] = [1800, 10_800, 21_600, 3600]
+    // Weekly, then the shortest: the refresh just attempted counts, so no burst.
+    let choices: [TimeInterval] = [604_800, 1800, 86_400, 10_800, 21_600, 3600]
     for choice in choices {
         var settings = model.refreshSettings
         settings.background = choice
@@ -793,6 +794,49 @@ private struct Gate: SourceAdapter {
     #expect(await http.urls.count == asked)
     #expect(try await model.store?.refreshSettings().background == 3600)
     await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+}
+
+/// The background loop waits for the next refresh by the stored last fetch, not a whole
+/// interval from launch: a day after the last refresh, across a restart.
+@MainActor @Test func aDailyRefreshIsDueByTheLastFetchAcrossARestart() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    let store = try Store(path: path)
+    try await store.setRefreshSettings(RefreshSettings(background: 86_400, onOpen: false, openAge: 900))
+    func fetched(hoursAgo: Double) async throws {
+        for adapter in Adapters.all {
+            try await store.setSourceState(SourceState(source: adapter.source, lastFetch: Date().addingTimeInterval(-hoursAgo * 3600)))
+        }
+    }
+    func launch() async -> (AppModel, Recorder, Pauses) {
+        let model = AppModel(demo: false, path: path)
+        let http = Recorder(), pauses = Pauses()
+        model.http = http
+        model.pause = { seconds in
+            pauses.values.append(seconds)
+            try? await Task.sleep(for: .seconds(86_400))
+        }
+        await model.start()
+        return (model, http, pauses)
+    }
+
+    // Last refreshed 23 hours ago: nothing now, and the wait is the hour left.
+    try await fetched(hoursAgo: 23)
+    var (model, http, pauses) = await launch()
+    try await until { !pauses.values.isEmpty }
+    #expect(await http.urls.isEmpty)
+    #expect(pauses.values[0] == 3600)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
+
+    // Restarted 2 hours later (25 hours since): it refreshes at once. (Stopping the first
+    // model's loop stored Off, so daily is stored again.)
+    try await store.setRefreshSettings(RefreshSettings(background: 86_400, onOpen: false, openAge: 900))
+    try await fetched(hoursAgo: 25)
+    (model, http, pauses) = await launch()
+    try await until { !pauses.values.isEmpty }
+    #expect(await !http.urls.isEmpty)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
 }
 
 /// Off runs no background loop, and Refresh still refreshes.
@@ -840,4 +884,91 @@ private struct Gate: SourceAdapter {
     await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 300))
     await open()
     #expect(await http.urls.count > asked)
+}
+
+// MARK: Appearance
+
+/// The lightest and darkest glass measured in the staged captures (as for the chips) and
+/// the solid grounds: the system window ground that Solid paints, and the ground of Reduce
+/// Transparency. Text and chips must read on all of them.
+private let lightGrounds: [Hex] = [0x8992EC, 0xD3D0E6, 0xFFFFFF, Theme.light.solid]
+private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid]
+
+/// The defaults are the old look: no theme forced, the popover's own glass with nothing
+/// painted behind it, the system's accent, focus colour and neutral segment selection.
+@MainActor @Test func theDefaultAppearanceIsTheOldLook() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    #expect(model.appearance == .defaults)
+    #expect(Appearance.defaults.scheme.nsAppearance == nil)
+    #expect(Appearance.defaults.glass == .regular)
+    #expect(Appearance.defaults.accent.color == nil)
+    #expect(Appearance.defaults.accent.focus == Color(nsColor: .keyboardFocusIndicatorColor))
+    #expect(Appearance.Glass.solidGround == Color(nsColor: .windowBackgroundColor))
+}
+
+/// Each setting goes through the store and back, and the theme reaches the whole app at once.
+@MainActor @Test func appearanceIsStoredAndTheThemeAppliesAtOnce() async throws {
+    _ = NSApplication.shared
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    defer { NSApp.appearance = nil }
+    func settle(_ done: () -> Bool) async {
+        for _ in 0..<300 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    model.appearanceSetting(\.scheme).wrappedValue = .dark
+    await settle { model.appearance.scheme == .dark }
+    #expect(NSApp.appearance?.name == .darkAqua)
+    model.appearanceSetting(\.glass).wrappedValue = .solid
+    model.appearanceSetting(\.accent).wrappedValue = .green
+    // Shown at once, both changes kept, and stored.
+    #expect(model.appearance == Appearance(scheme: .dark, glass: .solid, accent: .green))
+    try await until { (try? await store.appearance()) == Appearance(scheme: .dark, glass: .solid, accent: .green) }
+    model.appearanceSetting(\.scheme).wrappedValue = .system
+    await settle { model.appearance.scheme == .system }
+    #expect(NSApp.appearance == nil)
+}
+
+/// Reduce Transparency is the system's and wins: Settings shows Solid and cannot change it,
+/// and the stored choice is kept for when it is off again.
+@MainActor @Test func reduceTransparencyForcesSolid() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let forced = model.glassSetting(reduceTransparency: true)
+    #expect(forced.wrappedValue == .solid)
+    forced.wrappedValue = .regular
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.appearance.glass == .regular)
+    #expect(model.glassSetting(reduceTransparency: false).wrappedValue == .regular)
+}
+
+/// The label on the selected segment, for every theme, glass and accent. With an accent the
+/// system fills the segment with it (measured in `--stage`: about 85% over the glass, so it
+/// is composited at 0.85 here, which is the darker, worse case for black lettering) and
+/// letters it white in light and black in dark. The system accent leaves the system's own
+/// neutral selection, which is the system's to keep. Chips are held on the solid grounds
+/// by `chipsPassContrastOnTheGlassTheyCanSitOn` and here for the window ground Solid paints.
+@Test func everyAccentKeepsTheSelectedLabelReadable() {
+    var worst = (ratio: Double.infinity, what: "")
+    for accent in Appearance.Accent.allCases {
+        guard let hex = accent.hex else { continue }
+        for (fill, ink, grounds, scheme) in [(hex.light, Hex(0xFFFFFF), lightGrounds, "light"),
+                                             (hex.dark, Hex(0x000000), darkGrounds, "dark")] {
+            for ground in grounds {
+                let ratio = ink.contrast(ground.under(fill, 0.85))
+                if ratio < worst.ratio { worst = (ratio, "\(accent.title) \(scheme) on \(String(ground.value, radix: 16))") }
+                #expect(ratio >= 4.5, "\(accent.title) \(scheme) on \(String(ground.value, radix: 16)): \(ratio)")
+            }
+        }
+    }
+    print("worst selected label: \(worst.what) \(worst.ratio)")
+    for (theme, grounds) in [(Theme.light, lightGrounds), (.dark, darkGrounds)] {
+        for tint in Tint.all {
+            #expect(grounds.allSatisfy { theme.chipText(tint).contrast(theme.chip(tint, on: $0)) >= 4.5 })
+        }
+    }
 }

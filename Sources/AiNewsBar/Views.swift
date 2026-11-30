@@ -30,6 +30,13 @@ struct RootView: View {
                 }
             }
             .frame(width: Layout.popover.width, height: Layout.popover.height)
+            // Solid, the user's choice: the system's opaque window ground instead of the
+            // glass, as Reduce Transparency gives. Regular paints nothing (rule 2).
+            .background { if model.appearance.glass == .solid { Appearance.Glass.solidGround.ignoresSafeArea() } }
+            // The accent picked in Settings: the selected segment, the pins (`PinButton`).
+            // nil leaves the system's neutral selection. The segmented control takes it only
+            // from here, not from inside the bar. The tab picker's selection takes no tint.
+            .tint(model.appearance.accent.color)
             .environment(\.theme, scheme == .dark ? Theme.dark : Theme.light)
             .focusable()
             .focused($focused)
@@ -99,8 +106,11 @@ struct Header: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
+                // The glass buttons stay monochrome (rule 10) whatever the accent.
+                .tint(nil)
             }
         }
+
         // A popover is a dense layout: the small control size keeps the row inside 420.
         .controlSize(.small)
     }
@@ -502,7 +512,7 @@ struct PinButton: View {
             // Pinned, the pin fills and tilts in with a spring: it has been pushed in.
             Image(systemName: saved ? "pin.fill" : "pin")
                 .font(Face.icon)
-                .foregroundStyle(saved ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .foregroundStyle(saved ? AnyShapeStyle(model.appearance.accent.color ?? .accentColor) : AnyShapeStyle(.secondary))
                 .rotationEffect(.degrees(saved && !calm ? 28 : 0))
                 .scaleEffect(saved ? 1.1 : 1)
                 .animation(calm ? Motion.fade : saved ? Motion.pin : Motion.unpin, value: saved)
@@ -585,7 +595,7 @@ struct Row: View {
         )
         .overlay(
             concentric(9)
-                .stroke(Color(nsColor: .keyboardFocusIndicatorColor).opacity(model.cursorID == item.id ? 1 : 0), lineWidth: 1.5)
+                .stroke(model.appearance.accent.focus.opacity(model.cursorID == item.id ? 1 : 0), lineWidth: 1.5)
         )
         .scaleEffect(pressed ? 0.985 : 1)
         .padding(.horizontal, Layout.rowInset)
@@ -765,7 +775,7 @@ struct Row: View {
                     .padding(.horizontal, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor).opacity(model.cursorID == other.id ? 1 : 0), lineWidth: 1.5)
+                            .strokeBorder(model.appearance.accent.focus.opacity(model.cursorID == other.id ? 1 : 0), lineWidth: 1.5)
                     )
                     .padding(.horizontal, -3)
                     .contentShape(Rectangle())

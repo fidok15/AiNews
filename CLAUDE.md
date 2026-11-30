@@ -223,6 +223,11 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   its default, which is the constant in `Constants`. It came after the first release as a
   new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
   The CLI does not read it: `ainews refresh` always refreshes.
+  The same table holds the appearance (`Store.appearance`, `Store.setAppearance`,
+  `Appearance` in `Constants.swift`), each the raw value of its enum: `theme` (0 system,
+  1 light, 2 dark), `glass` (0 regular, 1 solid), `accent` (0 system, then blue, purple,
+  pink, orange, green, graphite). Missing, unknown or not a whole number reads as the
+  default (system, regular, system), which is the look from before the setting existed.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -391,12 +396,20 @@ News and Lobsters stand in for all three as the community sources.
   not by a second refresh.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes. These are the defaults (`Constants.backgroundRefreshInterval`,
-  `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours
-  or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
+  `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours,
+  once a day, once a week or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
   on purpose: more often would only repeat requests that return nothing new. A change
   reschedules the background loop at once (`AppModel.scheduleBackground`); the new loop
   refreshes only when the data is older than its interval and a refresh attempted within
-  it counts, so a shorter interval brings at most one refresh, never a burst.
+  it counts, so a shorter interval brings at most one refresh, never a burst. It then
+  waits until the next refresh is due by the stored `last_fetch` (and the last attempt),
+  rounded up to a minute (`AppModel.secondsUntilDue`), never a whole interval from launch,
+  so a restart does not push a daily refresh back; the wait is `Task.sleep` on the
+  continuous clock, which runs through sleep, so a refresh due while the Mac slept comes on
+  waking. Refresh on open is independent of it. A day or a week is safe for papers and
+  Hacker News (both fetch the days missed since `last_fetch`) and Anthropic (the sitemap
+  lists every article); feeds and Meta give only what they still list, so a busy feed can
+  lose entries over a week, and the trending snapshot is as old as the last refresh. Settings says so.
 - One failing source must not fail the refresh: log it and continue. Every source
   error, and the arXiv lookup's, passes through `Refresh.reason`: one plain line, no
   NSError dump or URL; the summary adds "; the next refresh retries". A source that answered but
@@ -562,6 +575,7 @@ swift run AiNewsBar --demo             # a temporary database seeded with invent
 swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit (1 when no popover is on screen)
 swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
 swift run AiNewsBar --stage [<dir>]    # the real popover over a painted backdrop on a fresh refresh; with <dir>, photograph it (docs/screenshots)
+  [--theme light|dark] [--glass regular|solid|all] [--accent blue|...]   # the look to stage; --glass all: News in each glass
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
 
@@ -589,7 +603,8 @@ that live only here (`AppModel.refreshSetting`): General (Launch at login and
 Check for app updates, bundle only; the version; the database path with Show in Finder),
 Refresh (Background refresh, a `Picker`, with why 30 minutes is the shortest under it;
 Refresh when the popover opens, a toggle, and while on, the age, a `Picker`),
-Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
+Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
+"Appearance" below), Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
@@ -731,9 +746,37 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
 
+### Appearance
+
+Settings has Theme, Popover background and Accent colour (`Appearance`, stored in
+`settings`). Each change shows at once, popover open or not, with no restart.
+
+- Theme: System (default), Light, Dark. It sets `NSApp.appearance` (nil, `aqua`,
+  `darkAqua`; `Appearance.Scheme.nsAppearance`), which the popover, Settings, the
+  right-click menu and alerts all inherit. System follows macOS live.
+- Popover background: Regular (default, the popover's own Liquid Glass, nothing painted)
+  or Solid (`windowBackgroundColor` painted behind the root view, the opaque ground Reduce
+  Transparency gives; the user's explicit exception to rule 2). There is no Clear: the
+  macOS 27 SDK gives `NSPopover` only `appearance`, no material, glass style or tint, and
+  the popover's glass view (`NSGlassView` in `NSPopoverFrame`) is private. `Glass.clear`
+  and `NSGlassEffectView.Style.clear` exist, but only for glass of our own: inside the
+  popover that is glass on glass (rule 3) over the popover's regular glass, so not
+  clearer. A tint strength has the same gap. Reduce Transparency wins: Settings shows
+  Solid, disabled, and says why (`AppModel.glassSetting(reduceTransparency:)`); the stored
+  choice is kept.
+- Accent colour: System (default) or blue, purple, pink, orange, green, graphite. It is
+  `.tint` on the root view, so it fills the selected segment of the period (and Saved's)
+  switch, and colours a pinned pin and the keyboard outline (`Accent.focus`). The glass
+  buttons reset it (`.tint(nil)`, rule 10). The tab picker's selection takes no tint;
+  that is the system's. With an accent the system letters the selected segment white in
+  light and black in dark, so each accent has a darker light and a lighter dark value
+  (`Accent.hex`), and `everyAccentKeepsTheSelectedLabelReadable` holds that label at 4.5:1
+  over the measured glass and both solid grounds, the fill composited at 0.85 (measured
+  in `--stage`). System leaves the system's neutral selection, the system's to keep.
+
 Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
 green and orange, a pinned pin is the system accent, the keyboard outline is
-the system focus colour (rules 10, 11). The only colours made here are the
+the system focus colour (rules 10, 11), unless an accent is picked (Appearance). The only colours made here are the accents and the
 chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
 near-black with its tint at 30% in dark) and is lettered in the tint pulled
 towards the ink, so what the glass shows behind it does not decide whether it

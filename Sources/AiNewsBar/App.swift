@@ -14,7 +14,7 @@ enum Main {
             Snapshot.run(directory: arguments.dropFirst(flag + 1).first ?? "docs/design")
         }
         if let flag = arguments.firstIndex(of: "--stage") {
-            Staging.run(directory: arguments.dropFirst(flag + 1).first)
+            Staging.run(directory: arguments.dropFirst(flag + 1).first.flatMap { $0.hasPrefix("--") ? nil : $0 })
         }
         let app = NSApplication.shared
         let delegate = AppDelegate()

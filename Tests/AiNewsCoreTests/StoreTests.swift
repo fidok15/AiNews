@@ -561,6 +561,7 @@ private func community(points: Int, comments: Int) -> Item {
     #expect(RefreshSettings.defaults.openRefreshAge == TimeInterval(15 * 60))
     #expect(RefreshSettings(background: 0, onOpen: false, openAge: 300).openRefreshAge == nil)
     #expect(RefreshSettings.backgroundChoices.filter { $0 > 0 }.min() == TimeInterval(30 * 60))
+    #expect(RefreshSettings.backgroundChoices.contains(86_400) && RefreshSettings.backgroundChoices.contains(604_800))
 
     let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -572,6 +573,11 @@ private func community(points: Int, comments: Int) -> Item {
     try await store.setRefreshSettings(chosen)
     store = try Store(path: path)
     #expect(try await store.refreshSettings() == chosen)
+    for long in [86_400.0, 604_800] {
+        try await store.setRefreshSettings(RefreshSettings(background: long, onOpen: true, openAge: 900))
+        #expect(try await Store(path: path).refreshSettings().background == long)
+    }
+    try await store.setRefreshSettings(chosen)
 
     // Not one of the choices, not 0 or 1, not a whole number: each reads as its default.
     try await store.run("UPDATE settings SET value = 60 WHERE key = 'background_refresh'")
@@ -597,4 +603,31 @@ private func community(points: Int, comments: Int) -> Item {
     #expect(try await store.refreshSettings() == .defaults)
     #expect(try await store.saved().map(\.id) == [item("p").id])
     #expect(try await store.disabledSources() == ["openai"])
+}
+
+/// The appearance is stored like the refresh settings: each key on its own, read back after
+/// a reopen, and a missing, unknown or non-integer value reads as its default. The two
+/// groups of settings never overwrite each other.
+@Test func appearanceDefaultsPersistAndFallBack() async throws {
+    #expect(Appearance.defaults == Appearance(scheme: .system, glass: .regular, accent: .system))
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    #expect(try await store.appearance() == .defaults)
+
+    let refresh = RefreshSettings(background: 0, onOpen: false, openAge: 5 * 60)
+    try await store.setRefreshSettings(refresh)
+    let chosen = Appearance(scheme: .dark, glass: .solid, accent: .graphite)
+    try await store.setAppearance(chosen)
+    store = try Store(path: path)
+    #expect(try await store.appearance() == chosen)
+    #expect(try await store.refreshSettings() == refresh)
+
+    try await store.run("UPDATE settings SET value = 9 WHERE key = 'theme'")
+    try await store.run("UPDATE settings SET value = 'clear' WHERE key = 'glass'")
+    try await store.run("UPDATE settings SET value = 2.5 WHERE key = 'accent'")
+    #expect(try await store.appearance() == .defaults)
+    try await store.run("DELETE FROM settings WHERE key IN ('theme', 'glass', 'accent')")
+    #expect(try await store.appearance() == .defaults)
 }

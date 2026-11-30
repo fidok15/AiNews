@@ -22,6 +22,8 @@ enum Staging {
     private static var keep: [AnyObject] = []
 
     static func run(directory: String?) -> Never {
+        // A wrong option stops here, before the refresh.
+        _ = (option("--theme", Appearance.Scheme.self), glasses, option("--accent", Appearance.Accent.self))
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         // Never the user's database: a fresh folder, removed again on the way out.
@@ -57,6 +59,27 @@ enum Staging {
         exit(1)
     }
 
+    /// `--theme light`, `--glass solid`, `--accent orange`: a choice by its title, the
+    /// first (the default) when the option is missing; an unknown title stops the stage.
+    private static func option<Choice: CaseIterable & Titled>(_ name: String, _: Choice.Type) -> Choice {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: name) else { return Choice.allCases.first! }
+        let value = arguments.dropFirst(flag + 1).first ?? ""
+        guard let choice = Choice.allCases.first(where: { $0.title.lowercased() == value.lowercased() }) else {
+            fail("\(name) takes one of " + (name == "--glass" ? "all, " : "") + Choice.allCases.map { $0.title.lowercased() }.joined(separator: ", "))
+        }
+        return choice
+    }
+
+    /// `--glass regular|solid`, or `all` for each in turn.
+    private static var glasses: [Appearance.Glass] {
+        let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--glass"), arguments.dropFirst(flag + 1).first == "all" {
+            return Appearance.Glass.allCases
+        }
+        return [option("--glass", Appearance.Glass.self)]
+    }
+
     private static func say(_ text: String) {
         FileHandle.standardError.write(Data("stage: \(text)\n".utf8))
     }
@@ -72,6 +95,7 @@ enum Staging {
             + (model.repos[.weekly] ?? []).prefix(2).map(\.id)
         for id in picks.reversed() { try await store.setSaved(true, id: id) }
         await model.reload(animated: false)
+        await model.setAppearance(Appearance(scheme: .system, glass: glasses[0], accent: option("--accent", Appearance.Accent.self)))
         model.errorText = nil
 
         let (backdrop, popover) = show(model)
@@ -105,11 +129,31 @@ enum Staging {
             print(url.path)
         }
 
-        for scheme in ["dark", "light"] {
+        // Both themes, dark in full and light with News; `--theme` takes one, in full.
+        let schemes = switch option("--theme", Appearance.Scheme.self) {
+        case .system: ["dark", "light"]
+        case .light: ["light"]
+        case .dark: ["dark"]
+        }
+        // `--glass all`: News in each glass, in each theme, and nothing else.
+        if glasses.count > 1 {
+            for scheme in schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+                for glass in glasses {
+                    var look = model.appearance
+                    look.glass = glass
+                    await model.setAppearance(look)
+                    model.select(Tab.news)
+                    try await shoot("news-\(scheme)-\(glass.title.lowercased())")
+                }
+            }
+            return true
+        }
+        for scheme in schemes {
             NSApp.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
             model.select(Tab.news)
             try await shoot("news-\(scheme)")
-            guard scheme == "dark" else { break }
+            guard scheme == schemes[0] else { break }
             model.select(Tab.papers)
             // A filter on, by the label that has the most papers this week.
             let counts = Dictionary((model.papers[.weekly] ?? []).flatMap(\.topics).map { ($0, 1) }, uniquingKeysWith: +)

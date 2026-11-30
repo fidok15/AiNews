@@ -1,3 +1,4 @@
+import AiNewsCore
 import SwiftUI
 
 /// One sRGB colour, kept as a number so contrast can be checked in tests.
@@ -172,4 +173,87 @@ struct Press: ButtonStyle {
             .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(Motion.press, value: configuration.isPressed)
     }
+}
+
+// MARK: Appearance
+
+/// A choice with a name in Settings, also what `--stage` options take.
+protocol Titled { var title: String { get } }
+extension Appearance.Scheme: Titled {}
+extension Appearance.Glass: Titled {}
+extension Appearance.Accent: Titled {}
+
+extension Appearance.Scheme {
+    /// nil follows the system, live.
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+}
+
+extension Appearance.Glass {
+    var title: String {
+        switch self {
+        case .regular: "Regular"
+        case .solid: "Solid"
+        }
+    }
+
+    /// What Solid paints behind the popover's content: the system's window ground, which
+    /// carries its own dark and Increase Contrast variants. Regular paints nothing.
+    static let solidGround = Color(nsColor: .windowBackgroundColor)
+}
+
+extension Appearance.Accent {
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .blue: "Blue"
+        case .purple: "Purple"
+        case .pink: "Pink"
+        case .orange: "Orange"
+        case .green: "Green"
+        case .graphite: "Graphite"
+        }
+    }
+
+    /// The colour in light and in dark, nil for the system accent. Darker than the system
+    /// colours of the same name in light and lighter in dark: the system letters a segment
+    /// filled with it white in light and black in dark, and that label keeps 4.5:1 on every
+    /// ground (`everyAccentKeepsTheSelectedLabelReadable`).
+    var hex: (light: Hex, dark: Hex)? {
+        switch self {
+        case .system: nil
+        case .blue: (0x005CC0, 0x5AB0FF)
+        case .purple: (0x8638BC, 0xD08CFF)
+        case .pink: (0xBE214B, 0xFF8AA6)
+        case .orange: (0x9A4800, 0xFFAB5E)
+        case .green: (0x1A6D32, 0x5FD982)
+        case .graphite: (0x5B5B60, 0xBCBCC2)
+        }
+    }
+
+    /// The tint for the popover: nil keeps the system's accent untouched.
+    var color: Color? {
+        hex.map { hex in
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return NSColor((dark ? hex.dark : hex.light).c)
+            })
+        }
+    }
+
+    /// The keyboard outline: the system's focus colour unless an accent is picked.
+    var focus: Color { color ?? Color(nsColor: .keyboardFocusIndicatorColor) }
 }

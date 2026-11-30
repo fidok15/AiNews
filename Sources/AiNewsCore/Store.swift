@@ -443,10 +443,8 @@ public actor Store {
     /// The app's refresh settings. A key that is missing, or holds a value that is not one
     /// of the choices (an older or newer version, a hand edit), reads as its default.
     public func refreshSettings() throws -> RefreshSettings {
-        let rows = try run("SELECT key, value FROM settings", []) { (Self.text($0, 0) ?? "", Self.text($0, 1).flatMap { Int($0) }) }
-        // Read as text, so a value that is not a whole number (a text, a real) is no number
-        // rather than 0, which would mean Off.
-        let stored = Dictionary(rows.compactMap { key, value in value.map { (key, $0) } }, uniquingKeysWith: { first, _ in first })
+        // Not a whole number reads as no number rather than 0, which would mean Off.
+        let stored = try integerSettings()
         let defaults = RefreshSettings.defaults
         func pick(_ key: String, _ choices: [TimeInterval], _ fallback: TimeInterval) -> TimeInterval {
             stored[key].map(TimeInterval.init).flatMap { choices.contains($0) ? $0 : nil } ?? fallback
@@ -465,6 +463,33 @@ public actor Store {
                 try run("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])
             }
         }
+    }
+
+    /// The app's appearance. A missing key or a value that is not a choice reads as its default.
+    public func appearance() throws -> Appearance {
+        let stored = try integerSettings()
+        let defaults = Appearance.defaults
+        return Appearance(
+            scheme: stored["theme"].flatMap(Appearance.Scheme.init(rawValue:)) ?? defaults.scheme,
+            glass: stored["glass"].flatMap(Appearance.Glass.init(rawValue:)) ?? defaults.glass,
+            accent: stored["accent"].flatMap(Appearance.Accent.init(rawValue:)) ?? defaults.accent
+        )
+    }
+
+    public func setAppearance(_ appearance: Appearance) throws {
+        try transaction {
+            for (key, value) in [("theme", appearance.scheme.rawValue), ("glass", appearance.glass.rawValue),
+                                 ("accent", appearance.accent.rawValue)] {
+                try run("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])
+            }
+        }
+    }
+
+    /// The `settings` rows whose value is a whole number. Read as text, so a value that is
+    /// not one (a text, a real) is no number rather than 0.
+    private func integerSettings() throws -> [String: Int] {
+        let rows = try run("SELECT key, value FROM settings", []) { (Self.text($0, 0) ?? "", Self.text($0, 1).flatMap { Int($0) }) }
+        return Dictionary(rows.compactMap { key, value in value.map { (key, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     public func sourceState(for source: String) throws -> SourceState? {

@@ -74,8 +74,10 @@ public struct RefreshSettings: Sendable, Equatable {
     public var openAge: TimeInterval
 
     /// 30 minutes is the shortest on purpose: more often would only repeat requests that
-    /// return nothing new (CLAUDE.md, "Being a polite, cheap client").
-    public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 0]
+    /// return nothing new (CLAUDE.md, "Being a polite, cheap client"). A day and a week are
+    /// for quiet use: papers and Hacker News fetch the days they missed, feeds only what
+    /// they still list.
+    public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 86_400, 7 * 86_400, 0]
     public static let openAgeChoices: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
     public static let defaults = RefreshSettings(
         background: Constants.backgroundRefreshInterval, onOpen: true, openAge: Constants.openRefreshMinimumAge
@@ -89,4 +91,28 @@ public struct RefreshSettings: Sendable, Equatable {
 
     /// The age that makes opening the popover refresh, nil when opening does not.
     public var openRefreshAge: TimeInterval? { onOpen ? openAge : nil }
+}
+
+/// How the app looks, as the user set it in Settings (`Store.appearance`). The defaults
+/// are today's look: the system's theme, the popover's own glass, the system accent.
+/// Each value is stored as its integer raw value in `settings`.
+public struct Appearance: Sendable, Equatable {
+    public enum Scheme: Int, Sendable, CaseIterable { case system, light, dark }
+    /// The popover's ground. The popover's Liquid Glass has no public style or tint
+    /// (NSPopover offers only `appearance`), so there is no Clear: only the system's glass
+    /// or an opaque system ground.
+    public enum Glass: Int, Sendable, CaseIterable { case regular, solid }
+    public enum Accent: Int, Sendable, CaseIterable { case system, blue, purple, pink, orange, green, graphite }
+
+    public var scheme: Scheme
+    public var glass: Glass
+    public var accent: Accent
+
+    public static let defaults = Appearance(scheme: .system, glass: .regular, accent: .system)
+
+    public init(scheme: Scheme, glass: Glass, accent: Accent) {
+        self.scheme = scheme
+        self.glass = glass
+        self.accent = accent
+    }
 }
