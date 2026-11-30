@@ -146,7 +146,7 @@ enum Motion {
     /// Reduce Motion, for the model, which has no view environment to read it from.
     @MainActor static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    /// Opening the popover: header, tabs, then the rows from the top, then the footer.
+    /// Opening the popover: the rows from the top, a beat apart. The bars do not take part.
     static func entrance(step: Int) -> Animation {
         .spring(response: 0.42, dampingFraction: 0.84).delay(Double(min(step, 9)) * 0.035)
     }
