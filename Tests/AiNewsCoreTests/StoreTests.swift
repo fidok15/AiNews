@@ -553,3 +553,48 @@ private func community(points: Int, comments: Int) -> Item {
         #expect(try await store.news(period: .weekly, now: now).map(\.item.id) == [alone.id, linked.id])
     }
 }
+
+/// The refresh settings default to what the app did before they existed, survive a
+/// restart, and a stored value that is not one of the choices reads as its default.
+@Test func refreshSettingsDefaultPersistAndFallBack() async throws {
+    #expect(RefreshSettings.defaults == RefreshSettings(background: 3600, onOpen: true, openAge: 15 * 60))
+    #expect(RefreshSettings.defaults.openRefreshAge == TimeInterval(15 * 60))
+    #expect(RefreshSettings(background: 0, onOpen: false, openAge: 300).openRefreshAge == nil)
+    #expect(RefreshSettings.backgroundChoices.filter { $0 > 0 }.min() == TimeInterval(30 * 60))
+
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    #expect(try await store.refreshSettings() == .defaults)
+
+    let chosen = RefreshSettings(background: 0, onOpen: false, openAge: 5 * 60)
+    try await store.setRefreshSettings(chosen)
+    store = try Store(path: path)
+    #expect(try await store.refreshSettings() == chosen)
+
+    // Not one of the choices, not 0 or 1, not a whole number: each reads as its default.
+    try await store.run("UPDATE settings SET value = 60 WHERE key = 'background_refresh'")
+    try await store.run("UPDATE settings SET value = 2 WHERE key = 'open_refresh'")
+    try await store.run("UPDATE settings SET value = 900.5 WHERE key = 'open_refresh_age'")
+    #expect(try await store.refreshSettings() == .defaults)
+    // A text is no number, so it is not 0 (Off); an unknown key is ignored.
+    try await store.run("UPDATE settings SET value = 'Off' WHERE key = 'background_refresh'")
+    try await store.run("INSERT INTO settings VALUES ('unknown', 7)")
+    #expect(try await store.refreshSettings().background == 3600)
+}
+
+/// A database made before the settings table gets it on open, with every row kept.
+@Test func theSettingsTableIsAddedToAnOldDatabaseWithRows() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    try await store.upsert([item("p", saved: true)])
+    try await store.setEnabled(false, source: "openai")
+    try await store.run("DROP TABLE settings")
+    store = try Store(path: path)
+    #expect(try await store.refreshSettings() == .defaults)
+    #expect(try await store.saved().map(\.id) == [item("p").id])
+    #expect(try await store.disabledSources() == ["openai"])
+}
