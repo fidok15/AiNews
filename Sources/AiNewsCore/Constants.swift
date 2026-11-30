@@ -19,9 +19,11 @@ public enum Constants {
     public static let weekDays = 7
     public static let monthDays = 30
 
-    /// Background refresh runs at most this often.
+    /// Background refresh runs at most this often, unless the user picks another
+    /// `RefreshSettings.backgroundChoices` value in Settings.
     public static let backgroundRefreshInterval: TimeInterval = 3600
-    /// Opening the app refreshes only when the last fetch is older than this.
+    /// Opening the app refreshes only when the last fetch is older than this, unless the
+    /// user picks another `RefreshSettings.openAgeChoices` value in Settings.
     public static let openRefreshMinimumAge: TimeInterval = 15 * 60
 
     /// News titles from different sources with at least this rarity-weighted token
@@ -59,4 +61,32 @@ public enum Period: String, Sendable, CaseIterable {
         case .monthly: Constants.monthDays
         }
     }
+}
+
+/// How the app refreshes by itself, as the user set it in Settings (`Store.refreshSettings`).
+/// The defaults are the constants above. The CLI does not read it: `ainews refresh` always
+/// refreshes.
+public struct RefreshSettings: Sendable, Equatable {
+    /// Seconds between background refreshes; 0 is off.
+    public var background: TimeInterval
+    /// Whether opening the popover refreshes when the data is older than `openAge`.
+    public var onOpen: Bool
+    public var openAge: TimeInterval
+
+    /// 30 minutes is the shortest on purpose: more often would only repeat requests that
+    /// return nothing new (CLAUDE.md, "Being a polite, cheap client").
+    public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 0]
+    public static let openAgeChoices: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
+    public static let defaults = RefreshSettings(
+        background: Constants.backgroundRefreshInterval, onOpen: true, openAge: Constants.openRefreshMinimumAge
+    )
+
+    public init(background: TimeInterval, onOpen: Bool, openAge: TimeInterval) {
+        self.background = background
+        self.onOpen = onOpen
+        self.openAge = openAge
+    }
+
+    /// The age that makes opening the popover refresh, nil when opening does not.
+    public var openRefreshAge: TimeInterval? { onOpen ? openAge : nil }
 }

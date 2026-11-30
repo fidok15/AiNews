@@ -215,6 +215,14 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   never overwrite each other; `Store.setShownTopics` replaces the whole set). Empty
   means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
   the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
+- `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
+  `Store.setRefreshSettings`, `RefreshSettings` in `Constants.swift`), one integer row per
+  key: `background_refresh` (seconds, 0 is off), `open_refresh` (0 or 1),
+  `open_refresh_age` (seconds). A missing key, or a value that is not one of the choices
+  (`RefreshSettings.backgroundChoices`, `openAgeChoices`) or not a whole number, reads as
+  its default, which is the constant in `Constants`. It came after the first release as a
+  new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
+  The CLI does not read it: `ainews refresh` always refreshes.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -382,7 +390,13 @@ News and Lobsters stand in for all three as the community sources.
   A source turned on during a refresh is fetched by that refresh's follow-up pass,
   not by a second refresh.
 - Refresh at most hourly in the background, and on open if the last fetch is
-  older than 15 minutes.
+  older than 15 minutes. These are the defaults (`Constants.backgroundRefreshInterval`,
+  `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours
+  or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
+  on purpose: more often would only repeat requests that return nothing new. A change
+  reschedules the background loop at once (`AppModel.scheduleBackground`); the new loop
+  refreshes only when the data is older than its interval and a refresh attempted within
+  it counts, so a shorter interval brings at most one refresh, never a burst.
 - One failing source must not fail the refresh: log it and continue. Every source
   error, and the arXiv lookup's, passes through `Refresh.reason`: one plain line, no
   NSError dump or URL; the summary adds "; the next refresh retries". A source that answered but
@@ -566,10 +580,13 @@ a separator; Quit AiNews. Refresh, Settings and Quit are also in the gear's menu
 
 Settings (`Settings.swift`) is one standard window (a grouped `Form` of system controls in an
 `NSWindow`, made on first use and brought forward after, activated because the app is an
-accessory; closing it only hides it). It holds only settings the popover has, through the
+accessory; closing it only hides it). It holds the settings the popover has, through the
 same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
-topic label), so a change in one shows in the other at once: General (Launch at login and
+topic label), so a change in one shows in the other at once, plus the two refresh settings
+that live only here (`AppModel.refreshSetting`): General (Launch at login and
 Check for app updates, bundle only; the version; the database path with Show in Finder),
+Refresh (Background refresh, a `Picker`, with why 30 minutes is the shortest under it;
+Refresh when the popover opens, a toggle, and while on, the age, a `Picker`),
 Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that

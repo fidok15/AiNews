@@ -57,6 +57,7 @@ public actor Store {
             );
             CREATE TABLE IF NOT EXISTS disabled_sources (source TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS shown_topics (topic TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -436,6 +437,33 @@ public actor Store {
         try transaction {
             try run("DELETE FROM shown_topics")
             for topic in topics { try run("INSERT INTO shown_topics VALUES (?)", [topic.rawValue]) }
+        }
+    }
+
+    /// The app's refresh settings. A key that is missing, or holds a value that is not one
+    /// of the choices (an older or newer version, a hand edit), reads as its default.
+    public func refreshSettings() throws -> RefreshSettings {
+        let rows = try run("SELECT key, value FROM settings", []) { (Self.text($0, 0) ?? "", Self.text($0, 1).flatMap { Int($0) }) }
+        // Read as text, so a value that is not a whole number (a text, a real) is no number
+        // rather than 0, which would mean Off.
+        let stored = Dictionary(rows.compactMap { key, value in value.map { (key, $0) } }, uniquingKeysWith: { first, _ in first })
+        let defaults = RefreshSettings.defaults
+        func pick(_ key: String, _ choices: [TimeInterval], _ fallback: TimeInterval) -> TimeInterval {
+            stored[key].map(TimeInterval.init).flatMap { choices.contains($0) ? $0 : nil } ?? fallback
+        }
+        return RefreshSettings(
+            background: pick("background_refresh", RefreshSettings.backgroundChoices, defaults.background),
+            onOpen: stored["open_refresh"].flatMap { $0 == 0 ? false : $0 == 1 ? true : nil } ?? defaults.onOpen,
+            openAge: pick("open_refresh_age", RefreshSettings.openAgeChoices, defaults.openAge)
+        )
+    }
+
+    public func setRefreshSettings(_ settings: RefreshSettings) throws {
+        try transaction {
+            for (key, value) in [("background_refresh", Int(settings.background)), ("open_refresh", settings.onOpen ? 1 : 0),
+                                 ("open_refresh_age", Int(settings.openAge))] {
+                try run("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])
+            }
         }
     }
 
