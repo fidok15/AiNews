@@ -150,13 +150,13 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     }
 }
 
-@Test func papersPeriodsReturnAtMostTen() async throws {
+@Test func papersPeriodsReturnAtMostThirty() async throws {
     try await withStore { store in
-        #expect(Constants.paperListLimit == 10)
+        #expect(Constants.paperListLimit == 30)
         #expect(try await store.papers(period: .daily, now: now).isEmpty)
-        try await store.upsert((1...12).map { paper("p\($0)", daysAgo: 1, score: $0) })
+        try await store.upsert((1...32).map { paper("p\($0)", daysAgo: 1, score: $0) })
         for period in Period.allCases {
-            #expect(try await store.papers(period: period, now: now).map(\.score) == Array((3...12).reversed()))
+            #expect(try await store.papers(period: period, now: now).map(\.score) == Array((3...32).reversed()))
         }
     }
 }
@@ -171,7 +171,7 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     }
 }
 
-@Test func newsPeriodsFilterByTimeNewestFirstWithoutCap() async throws {
+@Test func newsPeriodsFilterByTimeNewestFirst() async throws {
     try await withStore { store in
         // `now` is not midnight, so a whole number of days back is inside the rounded day.
         try await store.upsert([
@@ -184,12 +184,53 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
             item("paper", ageDays: 0.5),
         ] + (1...11).map { item("h\($0)", kind: .news, ageDays: Double($0) / 100, score: nil) })
         let titles = { (period: Period) in
-            try await store.news(period: period, now: now).map { String($0.title.dropFirst(6)) }
+            try await store.news(period: period, now: now).map { String($0.item.title.dropFirst(6)) }
         }
         let today = (1...11).map { "h\($0)" }
         #expect(try await titles(.daily) == today + ["d1"])
         #expect(try await titles(.weekly) == today + ["d1", "d2", "d7"])
         #expect(try await titles(.monthly) == today + ["d1", "d2", "d7", "d8", "d30"])
+    }
+}
+
+/// A story is a cluster. More sources first, then community points, then newest, and a
+/// period shows at most `Constants.newsListLimit` stories, each with its other sources.
+@Test func newsShowsTheTopStoriesWithTheirOtherSources() async throws {
+    try await withStore { store in
+        func post(_ key: String, _ source: String, hours: Double, points: Int? = nil, cluster: String? = nil,
+                  extra: [String: String] = [:]) -> Item {
+            Item(
+                id: Item.makeID(canonicalKey: key), kind: .news, source: source, title: "Title \(key)",
+                url: "https://example.com/\(key)", publishedAt: now.addingTimeInterval(-hours * 3600), score: points,
+                extra: extra, fetchedAt: now, clusterID: cluster.map { Item.makeID(canonicalKey: $0) }
+            )
+        }
+        // A story told by three sources; only the Hacker News post is of the last day.
+        let lead = post("big-openai", "openai", hours: 40, cluster: "big-openai")
+        let told = [lead, post("big-verge", "the_verge", hours: 38, cluster: "big-openai"),
+                    post("big-hn", "hackernews", hours: 20, points: 50, cluster: "big-openai")]
+        // A company post Hacker News links to: one row, two sources.
+        let linked = post("linked", "deepmind", hours: 20, points: 10, extra: ["hn_url": "https://news.ycombinator.com/item?id=1"])
+        // Single sources: a loud Hacker News story, then newer company posts without points.
+        let loud = post("loud", "hackernews", hours: 40, points: 900)
+        let fresh = (1...25).map { post("fresh\($0)", "techcrunch", hours: Double($0) / 10) }
+        try await store.upsert(told + [linked, loud] + fresh)
+
+        let weekly = try await store.news(period: .weekly, now: now)
+        #expect(Constants.newsListLimit == 20)
+        #expect(weekly.count == 20)
+        #expect(weekly.prefix(4).map(\.item.id) == [lead.id, linked.id, loud.id, fresh[0].id])
+        #expect(weekly.dropFirst(3).map(\.item.id) == fresh.prefix(17).map(\.id))
+        // The publisher leads its cluster; the others arrive with it, oldest first.
+        #expect(weekly[0].others.map(\.id) == told.dropFirst().map(\.id))
+        #expect(weekly.dropFirst().allSatisfy { $0.others.isEmpty })
+
+        // Daily ranks by the rows of the period: the story is one Hacker News post there,
+        // which leads it, and the older sources still arrive with it.
+        let daily = try await store.news(period: .daily, now: now)
+        #expect(daily.count == 20)
+        #expect(daily.prefix(2).map(\.item.id) == [linked.id, told[2].id])
+        #expect(daily[1].others.map(\.id) == [lead.id, told[1].id])
     }
 }
 
@@ -246,8 +287,8 @@ private func community(points: Int, comments: Int) -> Item {
             for arrival in arrivals { try await store.upsert([arrival]) }
 
             let rows = try await store.news(period: .weekly, now: now)
-            #expect(rows.count == 1)
-            let row = try #require(rows.first)
+            #expect(rows.count == 1 && rows.first?.others == [])
+            let row = try #require(rows.first?.item)
             // The company's row ...
             #expect(row.source == "mistral")
             #expect(row.title == "Mistral Large 4 is open")

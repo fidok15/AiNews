@@ -43,7 +43,7 @@ enum Snapshot {
         }
 
         let weekly = model.papers[.weekly] ?? []
-        let story = (model.news[.weekly] ?? []).flatMap(\.rows).first { !$0.others.isEmpty }
+        let story = (model.news[.weekly] ?? []).first { !$0.others.isEmpty }
         model.pose(tab: .news)
         try await shoot("news")
         model.pose(tab: .news, period: .daily, expanded: Set([story?.id].compactMap { $0 }))
@@ -56,10 +56,12 @@ enum Snapshot {
         try await shoot("papers-abstract")
         model.pose(tab: .papers, period: .monthly)
         try await shoot("papers-monthly")
-        await model.filter(topic: .llm)
+        // The labels are stored: with AINEWS_DB the user's own are put back afterwards.
+        let ticked = model.topics
+        await model.setTopics([.llm, .agents])
         model.pose(tab: .papers, period: .monthly)
         try await shoot("papers-topic")
-        await model.filter(topic: nil)
+        await model.setTopics(ticked)
         model.pose(tab: .github)
         try await shoot("github")
         model.pose(tab: .saved)

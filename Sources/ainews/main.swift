@@ -11,7 +11,7 @@ let help = """
       (no command)            start the menu bar app
       quit                    stop the menu bar app
       refresh                 fetch every source that is on now
-      list news [period]      AI news, newest first
+      list news [period]      the top AI stories
       list papers [period] [label]
                               the 10 most upvoted papers, optionally on one label
       list repos [period]     the 10 repositories that gained the most stars
@@ -118,13 +118,13 @@ do {
                 usage("\(arg) is not a period or a label")
             }
         }
-        try await show(store.papers(period: period, topic: topic), store: store)
+        try await show(store.papers(period: period, topics: Set([topic].compactMap { $0 })), store: store)
     case ("list", let view?, 2...3) where ["news", "repos"].contains(view):
         guard let period = args.count == 2 ? .weekly : Period(rawValue: args[2]) else {
             usage("\(args[2]) is not a period; use daily, weekly or monthly")
         }
         if view == "news" {
-            try await show(store.news(period: period), store: store)
+            try await show(store.news(period: period).map(\.item), store: store)
         } else {
             try await show(store.repos(period: period), store: store, period: period)
         }

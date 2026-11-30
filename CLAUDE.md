@@ -90,7 +90,8 @@ owns (Dedupe rule 1) and a second community could add its own next to them.
 A Lobsters story is `kind = .news` with no `score` (the feed has none) and in
 `extra` only `lobsters_url`, the discussion from the feed's `<comments>`. Its
 description is only a link to that discussion, so it has no `summary`. The
-communities are listed in `Item.communities`.
+communities and the `extra` key of each one's discussion are listed in
+`Item.discussionKeys` (`Item.communities` is its keys).
 
 A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
 most 3 keys of `Topic` separated by commas, most specific first, or an empty
@@ -174,6 +175,10 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   them and nothing is deleted, so the window cleanup removes them as usual. A merged
   news row has the company's `source` and follows the company. Turned back on, a source
   fetches what it missed by its `last_fetch`, as after any gap.
+- `shown_topics(topic)`: the topic labels the user ticked for Papers, one row each
+  (`Store.shownTopics`, `Store.setShownTopics`, which replaces the whole set). Empty
+  means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
+  the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -222,18 +227,24 @@ monthly); an item can be in more than one period. Papers and News go by
 `published_at`, where weekly is the last 7 days and monthly the last 30, both
 starting at midnight UTC; Repos go by GitHub's own three trending pages.
 
-- Papers: `Store.papers(period:)`, the 10 most upvoted papers of the period,
-  by score. There is no upvote threshold. `published_at` is the day the paper
-  was featured. Daily is the most recent featured day that has any papers,
-  not the last 24 hours (a weekend or an early morning UTC has none).
-  `Store.papers(period:topic:)` is the same list within one label.
-- News: `Store.news(period:)`, all `kind='news'` of the period, newest first.
-  A period is only a time filter and there is no cap: company posts have no
-  score, and the points threshold in the Hacker News adapter is what keeps
-  weak stories out. Items carry `score` and the `hn_*` keys so the interface
-  can show points and link the discussion. Daily starts at midnight UTC of the day that 24 hours ago falls
-  in, because some sources give dates at day precision. Old saved news is in
-  Saved only.
+- Papers: `Store.papers(period:topics:)`, the 30 most upvoted papers of the
+  period, by score. There is no upvote threshold. `published_at` is the day the
+  paper was featured. Daily is the most recent featured day that has any papers,
+  not the last 24 hours (a weekend or an early morning UTC has none). With
+  `topics`, the same list among the papers that carry at least one of those
+  labels; an empty set is every paper, unlabelled ones included.
+- News: `Store.news(period:)`, the top 20 stories of the period as `Story`
+  values (a lead item and its other sources). A story is a cluster, or an item
+  in none. Ranked by the number of distinct sources carrying it among the
+  period's rows (a community that links to a publisher's row counts, by its
+  `Item.discussionKeys` key), then by community points (the highest `score`;
+  company posts have none), then by its newest row. The ranking and the limit
+  run in SQLite, so only the shown stories' rows are read; their other
+  sources come from the whole window (`Store.stories`, also what the app reads
+  for a saved story's sources). The lead is a row of the period, the
+  publisher's when there is one, else the earliest. Daily starts at midnight
+  UTC of the day that 24 hours ago falls in, because some sources give dates
+  at day precision. Old saved news is in Saved only.
 - Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
   that gained the most stars in the period (`stars_<period>`), not the 10
   with the most stars in total. GitHub decides what is on a page (15 to 25
@@ -243,8 +254,9 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
 
 Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
 
-The 30 day window, the list sizes of 10 and the period lengths are named
-constants in one place (`Constants`).
+The 30 day window, the list sizes (`paperListLimit` 30, `newsListLimit` 20,
+`repoListLimit` 10) and the period lengths are named constants in one place
+(`Constants`).
 
 ## Sources
 
@@ -474,23 +486,37 @@ and Increase Contrast change that glass in the system, not in this code.
    while one runs), the Daily / Weekly / Monthly switch
    (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
-   lists every source as a checkmark item (a `Toggle`) with the outcome of the
-   last refresh, or "off", in sections with headers: Companies, Labs, Media,
-   Analysis, Community (Hacker News, Lobsters, Hugging Face Papers, GitHub);
-   then Launch at login (bundle only), Refresh and Quit AiNews. A source's
-   display name and its section sit together in `Sources.all` (`Kinds.swift`).
-   Turning a source on
-   refreshes; turning it off only reloads the lists. A source that is off does
-   not count as failed in the dot, the footer or the refresh-due check; with
-   every source off the status says "All sources off" and the lists say where
-   to turn them on (Papers and GitHub also say when their one source is off).
+   reads in three levels, category, section, source. First the categories,
+   the tabs that sources feed (`AppModel.sources(feeding:)`): News, a submenu
+   whose title says its state ("News: all on", "3 of 21 off", "all off"),
+   then Papers (`hf_papers`) and GitHub (`github_trending`), each a checkmark
+   item, because each has one source. The News submenu starts with one item
+   that turns all news off, or on when all of it is off, then the sections
+   Companies, Labs, Media, Analysis, Community (Hacker News, Lobsters), each
+   with its state in its header, one item that turns the section off or on,
+   and every source as a checkmark item (a `Toggle`) with the outcome of the
+   last refresh, or "off". Then Launch at login (bundle only), Refresh and
+   Quit AiNews. A source's display name and its section sit together in
+   `Sources.all` (`Kinds.swift`). Every switch only writes `disabled_sources`
+   (`AppModel.setEnabled(_:sources:name:)`), so a category or section that is
+   off gets no requests. Turning sources on refreshes once, however many;
+   turning them off only reloads the lists. A source that is off does not
+   count as failed in the dot, the footer or the refresh-due check; with
+   every source off the status says "All sources off". A tab whose sources
+   are all off stays, says so in its empty state and offers a button that
+   turns them back on.
    There are no other settings: add one only when it does something.
 2. Tabs: News, Papers, GitHub, Saved as a `Picker` with the `tabs` style
    (macOS 27). Text only (rule 13). Selection, tint and movement are the
    system's.
 3. One list for all four tabs (`ItemList`, rows from `AppModel.entries`), so a
    row that is in both the old and the new selection moves instead of being
-   replaced. The list is the content: it scrolls beneath both bars, which are
+   replaced. It is a `LazyVStack`: only the rows on screen are built. An eager
+   stack built, laid out and animated every row on each change; with 470 News
+   rows that froze the app (160 to 410 ms per tab or period switch, 114 ms per
+   arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` counts
+   rows to keep it lazy. The app holds only the capped lists: 3 × 20 stories
+   with their other sources, 3 × 30 papers, 3 × 10 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
@@ -511,10 +537,14 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
 - Papers: the rank in the period at the left, the upvotes in a chip, then
   first author "and N others", age, GitHub stars. Under that, on a line of
   their own, the paper's topic chips (`Item.topics`, at most three; a paper
-  without labels has no such line). Clicking one filters Papers to that
-  topic through `Store.papers(period:topic:)`; a line at the top of the list
-  then says "Only papers on" with the chip and a "Show all papers" button,
-  and escape or the chip again clears it.
+  without labels has no such line). The first line of Papers is the topic
+  filter (`TopicFilter`): a system `Menu` labelled "All topics", or "N topics"
+  with a filled symbol and the ticked names beside it, holding "Show all" and
+  a checkmark `Toggle` for each of the 18 labels. Ticked labels are stored
+  (`shown_topics`) and survive a restart; Papers shows the top 30 among papers
+  with any ticked label. With a filter on, a "Show all" button sits at the
+  end of the line. A topic chip on a row ticks only its label; the same chip
+  again, when it is the only one ticked, shows all. Escape also clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
   in the period, total stars.
 - Saved: all kinds, each with its tab's symbol where the rank would be.

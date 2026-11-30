@@ -264,7 +264,7 @@ private let fixtureDay = try! Date("2026-11-26T12:00:00Z", strategy: .iso8601)
     }
 }
 
-@Test func papersViewFiltersByTopic() async throws {
+@Test func papersViewShowsPapersWithAnyTickedTopic() async throws {
     try await withStore { store in
         func paper(_ id: String, score: Int, topics: String) -> Item {
             Item(
@@ -277,10 +277,30 @@ private let fixtureDay = try! Date("2026-11-26T12:00:00Z", strategy: .iso8601)
             paper("c", score: 5, topics: "audio,llm"), paper("d", score: 3, topics: ""),
         ])
         #expect(try await store.papers(period: .weekly, now: now).map(\.id) == ["a", "b", "c", "d"])
-        #expect(try await store.papers(period: .weekly, topic: .llm, now: now).map(\.id) == ["a", "c"])
-        #expect(try await store.papers(period: .weekly, topic: .audio, now: now).map(\.id) == ["b", "c"])
+        #expect(try await store.papers(period: .weekly, topics: [.llm], now: now).map(\.id) == ["a", "c"])
+        #expect(try await store.papers(period: .weekly, topics: [.audio], now: now).map(\.id) == ["b", "c"])
+        // At least one ticked label is enough.
+        #expect(try await store.papers(period: .weekly, topics: [.rl, .audio], now: now).map(\.id) == ["a", "b", "c"])
         // "rl" is not found inside another key.
-        #expect(try await store.papers(period: .weekly, topic: .rl, now: now).map(\.id) == ["a"])
-        #expect(try await store.papers(period: .weekly, topic: .world, now: now).isEmpty)
+        #expect(try await store.papers(period: .weekly, topics: [.rl], now: now).map(\.id) == ["a"])
+        #expect(try await store.papers(period: .weekly, topics: [.world], now: now).isEmpty)
+        // Nothing ticked is every paper, the unlabelled one too.
+        #expect(try await store.papers(period: .weekly, topics: [], now: now).map(\.id) == ["a", "b", "c", "d"])
     }
+}
+
+@Test func tickedTopicsPersistAcrossARestart() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    #expect(try await store.shownTopics().isEmpty)
+    try await store.setShownTopics([.audio, .threeD])
+    store = try Store(path: path)
+    #expect(try await store.shownTopics() == [.audio, .threeD])
+    // A new choice replaces the old one; none at all clears it.
+    try await store.setShownTopics([.llm])
+    #expect(try await store.shownTopics() == [.llm])
+    try await store.setShownTopics([])
+    #expect(try await store.shownTopics().isEmpty)
 }

@@ -149,25 +149,30 @@ extension AppModel {
     }
 }
 
-/// The gear's menu, also behind the footer's status: every source, then Refresh and Quit.
+/// The gear's menu, also behind the footer's status, in three levels: the categories (the
+/// tabs News, Papers and GitHub), the sections of News, then each source. Every switch only
+/// writes `disabled_sources`, so what is off is not requested at all.
 struct StatusMenu: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        // Each source is a checkmark item: on or off, with the outcome of the last refresh,
-        // under the header of its group.
-        ForEach(SourceGroup.allCases, id: \.self) { group in
-            let lines = model.sources.filter { (Sources.all[$0.id]?.group ?? .companies) == group }
-            if !lines.isEmpty {
-                Section(group.rawValue) {
-                    ForEach(lines) { source in
-                        Toggle(model.statusLine(source), isOn: Binding(
-                            get: { source.enabled },
-                            set: { on in Task { await model.setEnabled(on, source: source.id) } }
-                        ))
+        // News has 21 sources in five sections, so it opens as a submenu.
+        let news = model.sources(feeding: .news)
+        Menu("News: \(Self.state(news))") {
+            switchAll(news, name: "news", title: "all news")
+            ForEach(SourceGroup.allCases, id: \.self) { group in
+                let lines = model.sources(in: group).filter { news.contains($0) }
+                if !lines.isEmpty {
+                    Section("\(group.rawValue): \(Self.state(lines))") {
+                        switchAll(lines, name: group.rawValue, title: "all \(group.rawValue)")
+                        ForEach(lines) { source in toggle(source) }
                     }
                 }
             }
+        }
+        // Papers and GitHub have one source each: the category is that source.
+        ForEach([Tab.papers, .github], id: \.self) { tab in
+            ForEach(model.sources(feeding: tab)) { source in toggle(source, category: tab.title) }
         }
         Divider()
         if model.canLaunchAtLogin {
@@ -175,6 +180,28 @@ struct StatusMenu: View {
         }
         Button("Refresh") { Task { await model.refresh() } }
         Button("Quit AiNews") { NSApplication.shared.terminate(nil) }
+    }
+
+    /// How much of a set of sources is on, at a glance.
+    static func state(_ lines: [SourceLine]) -> String {
+        let off = lines.filter { !$0.enabled }.count
+        return off == 0 ? "all on" : off == lines.count ? "all off" : "\(off) of \(lines.count) off"
+    }
+
+    /// Turns a whole set off, or on when all of it is off. Turning on refreshes once.
+    private func switchAll(_ lines: [SourceLine], name: String, title: String) -> some View {
+        let on = lines.contains(where: \.enabled)
+        return Button(on ? "Turn \(title) off" : "Turn \(title) on") {
+            Task { await model.setEnabled(!on, sources: lines.map(\.id), name: name) }
+        }
+    }
+
+    /// One source as a checkmark item, with the outcome of its last refresh.
+    private func toggle(_ source: SourceLine, category: String? = nil) -> some View {
+        Toggle((category.map { "\($0): " } ?? "") + model.statusLine(source), isOn: Binding(
+            get: { source.enabled },
+            set: { on in Task { await model.setEnabled(on, source: source.id) } }
+        ))
     }
 }
 
@@ -226,7 +253,7 @@ extension AppModel {
     /// that is in both the old and the new selection moves instead of being replaced.
     var entries: [Entry] {
         switch tab {
-        case .news: newsDays.flatMap(\.rows).map { Entry(item: $0.item, others: $0.others) }
+        case .news: stories.map { Entry(item: $0.item, others: $0.others) }
         case .papers, .github: ranked.enumerated().map { Entry(item: $1, rank: $0 + 1) }
         case .saved: saved.map { Entry(item: $0, others: others(for: $0)) }
         }
@@ -237,21 +264,23 @@ extension AppModel {
         case .saved: "Nothing pinned yet.\nPin a story, a paper or a repository to keep it here."
         case .news, .papers, .github:
             enabledSources.isEmpty ? "Every source is off.\nTurn sources on in the gear menu."
-                : tabSource.flatMap { id in sources.first { $0.id == id && !$0.enabled } }
-                    .map { "\($0.name) is off.\nTurn it on in the gear menu." }
-                ?? (lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
-                : tab == .papers && topic != nil ? "No papers on this topic in this period.\nShow all papers, or try a longer period."
+                : tabIsOff ? (tab == .news ? "Every news source is off.\nTurn them on here or in the gear menu."
+                    : "\(sources(feeding: tab).first?.name ?? "Its source") is off.\nTurn it on here or in the gear menu.")
+                : (lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
+                : tab == .papers && !topics.isEmpty ? "No papers on these topics in this period.\nShow all topics, or try a longer period."
                 : "Nothing in this period.\nTry a longer one.")
         }
     }
 
-    /// The one source behind Papers or GitHub; News has many.
-    private var tabSource: String? {
-        switch tab {
-        case .papers: HFPapersAdapter().source
-        case .github: GitHubTrendingAdapter().source
-        case .news, .saved: nil
-        }
+    /// Every source that feeds the current tab is off; Saved is fed by none.
+    var tabIsOff: Bool {
+        let feeding = sources(feeding: tab)
+        return !feeding.isEmpty && feeding.allSatisfy { !$0.enabled }
+    }
+
+    /// The button under an empty tab whose sources are off.
+    var turnOnLabel: String {
+        tab == .news ? "Turn on news sources" : "Turn on \(sources(feeding: tab).first?.name ?? "the source")"
     }
 }
 
@@ -263,24 +292,9 @@ struct ItemList: View {
         let entries = model.entries
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 4).id("top")
-                    if model.tab == .papers, let topic = model.topic {
-                        // The filter says what it is and how to leave it.
-                        HStack(spacing: 6) {
-                            Text("Only papers on")
-                            Chip(tint: Tint.topic(topic.rawValue)) { Text(topic.name) }
-                            Spacer()
-                            Button("Show all papers", systemImage: "xmark") { Task { await model.filter(topic: nil) } }
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                        }
-                        .font(Face.meta)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, Layout.margin)
-                        .padding(.vertical, 6)
-                        .transition(.opacity)
-                    }
+                    if model.tab == .papers { TopicFilter().transition(.opacity) }
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         Row(entry: entry, last: index == entries.count - 1)
                             .modifier(Entrance(step: 2 + index))
@@ -302,6 +316,13 @@ struct ItemList: View {
                 VStack(spacing: 12) {
                     Image(systemName: model.tab.symbol).font(.title.weight(.light))
                     Text(model.emptyText).font(Face.body).multilineTextAlignment(.center)
+                    if model.tabIsOff {
+                        Button(model.turnOnLabel) {
+                            let feeding = model.sources(feeding: model.tab)
+                            Task { await model.setEnabled(true, sources: feeding.map(\.id), name: model.tab.title) }
+                        }
+                        .controlSize(.small)
+                    }
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 40)
@@ -318,6 +339,50 @@ struct ItemList: View {
             insertion: .opacity.combined(with: .offset(y: -14)),
             removal: .opacity.combined(with: .scale(scale: 0.96))
         )
+    }
+}
+
+/// The first line of Papers: which topic labels it shows, as a menu of every label to tick
+/// or untick. The label says at a glance whether a filter is on and how many labels it has.
+struct TopicFilter: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let ticked = Topic.allCases.filter { model.topics.contains($0) }
+        HStack(spacing: 6) {
+            Menu {
+                Button("Show all") { Task { await model.setTopics([]) } }
+                    .disabled(ticked.isEmpty)
+                Divider()
+                ForEach(Topic.allCases, id: \.self) { topic in
+                    Toggle(topic.name, isOn: Binding(
+                        get: { model.topics.contains(topic) },
+                        set: { on in Task { await model.setTopic(topic, shown: on) } }
+                    ))
+                }
+            } label: {
+                Label(
+                    ticked.isEmpty ? "All topics" : ticked.count == 1 ? "1 topic" : "\(ticked.count) topics",
+                    systemImage: ticked.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+            .fixedSize()
+            .help("Choose the topics Papers shows")
+            .accessibilityLabel(ticked.isEmpty ? "Topics: all papers" : "Topics: \(ticked.count) of \(Topic.allCases.count) ticked")
+            if !ticked.isEmpty {
+                Text(ticked.map(\.name).joined(separator: ", ")).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                Button("Show all") { Task { await model.setTopics([]) } }
+                    .help("Show papers on every topic")
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        .font(Face.meta)
+        .foregroundStyle(.secondary)
+        .controlSize(.small)
+        .padding(.horizontal, Layout.margin)
+        .padding(.vertical, 6)
     }
 }
 
@@ -376,6 +441,14 @@ struct PinButton: View {
 struct Row: View {
     let entry: Entry
     let last: Bool
+    /// How many rows were made: the test that keeps the list lazy counts them.
+    static var made = 0
+
+    init(entry: Entry, last: Bool) {
+        self.entry = entry
+        self.last = last
+        Self.made += 1
+    }
     @EnvironmentObject private var model: AppModel
     @Stored private var hover = false
     @Stored private var pressed = false
@@ -549,12 +622,13 @@ struct Row: View {
     }
 
     /// A paper's topic labels, on their own line so three of the longest fit. In Papers a
-    /// label filters the list to its topic. A paper without labels has no such line.
+    /// label shows only papers with that label; again, it shows all. A paper without labels
+    /// has no such line.
     private var topics: some View {
         HStack(spacing: 5) {
             ForEach(item.topics, id: \.self) { topic in
-                let hint = model.topic == topic ? "Show all papers" : "Show only papers on \(topic.name)"
-                Button { Task { await model.filter(topic: topic) } } label: {
+                let hint = model.topics == [topic] ? "Show all papers" : "Show only papers on \(topic.name)"
+                Button { Task { await model.showOnly(topic) } } label: {
                     Chip(tint: Tint.topic(topic.rawValue)) { Text(topic.name) }
                 }
                 .buttonStyle(Press())

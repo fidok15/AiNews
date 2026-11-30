@@ -51,6 +51,7 @@ public actor Store {
                 last_fetch REAL
             );
             CREATE TABLE IF NOT EXISTS disabled_sources (source TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS shown_topics (topic TEXT PRIMARY KEY);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -173,9 +174,10 @@ public actor Store {
     /// last 24 hours: every paper is stamped at midnight UTC and a weekend or an early
     /// morning has none.
     ///
-    /// With a `topic` the list is the most upvoted papers of the period that carry that
-    /// label; daily is still the most recent featured day, whatever its papers are about.
-    public func papers(period: Period, topic: Topic? = nil, now: Date = Date()) throws -> [Item] {
+    /// With `topics` the list is the most upvoted papers of the period that carry at least
+    /// one of those labels; empty means every paper, labelled or not. Daily is still the
+    /// most recent featured day, whatever its papers are about.
+    public func papers(period: Period, topics: Set<Topic> = [], now: Date = Date()) throws -> [Item] {
         let filter: String
         let start: Date
         switch period {
@@ -192,25 +194,70 @@ public actor Store {
             start = Constants.dayStart(daysBefore: period.days, now: now)
         }
         // `topics` is a comma-separated list of keys.
-        let labelled = topic == nil ? "" : "AND instr(',' || json_extract(extra, '$.topics') || ',', ?) > 0"
+        let keys = topics.map { ",\($0.rawValue)," }.sorted()
+        let labelled = keys.isEmpty ? "" : "AND (" + keys.map { _ in
+            "instr(',' || json_extract(extra, '$.topics') || ',', ?) > 0"
+        }.joined(separator: " OR ") + ")"
         return try items(
             "WHERE kind = 'paper' AND \(filter) \(labelled) AND \(Self.enabled) ORDER BY score DESC, published_at DESC LIMIT ?",
-            [start.timeIntervalSince1970] + (topic.map { [",\($0.rawValue),"] } ?? []) + [Constants.paperListLimit]
+            [start.timeIntervalSince1970] + keys + [Constants.paperListLimit]
         )
     }
 
-    /// News view: all news of one period, newest first, without a cap. A period is only a
-    /// time filter: company posts have no score, and the thresholds in the community
-    /// adapters are what keep weak posts out. Items carry `score` and `extra` (`hn_url`,
-    /// `hn_points`, `hn_comments`) for the interface to show. Every period starts at
-    /// midnight UTC (daily: of the day 24 hours ago) because some sources give dates at
-    /// day precision.
-    public func news(period: Period, now: Date = Date()) throws -> [Item] {
-        try items(
-            "WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled) ORDER BY published_at DESC",
-            [Constants.dayStart(daysBefore: period.days, now: now).timeIntervalSince1970]
+    /// News view: the top `Constants.newsListLimit` stories of one period. A story is a
+    /// cluster (or an item in none), ranked by how many sources carry it, then by its
+    /// community points, then by its newest item. A community that links to a publisher's
+    /// article counts as a source of that row (`Item.discussionKeys`), because the two
+    /// share one row (Dedupe rule 1). Every period starts at midnight UTC (daily: of the
+    /// day 24 hours ago) because some sources give dates at day precision.
+    ///
+    /// The ranking and the limit run in SQLite, so only the items of the shown stories are
+    /// read: the lead, an item of the period, the publisher's when there is one, else the
+    /// earliest; and its other sources from the whole window.
+    public func news(period: Period, now: Date = Date()) throws -> [Story] {
+        let start = Constants.dayStart(daysBefore: period.days, now: now)
+        let carriers = (["SELECT story, source FROM n"] + Item.discussionKeys.sorted { $0.key < $1.key }.map {
+            "SELECT story, '\($0.key)' FROM n WHERE json_extract(extra, '$.\($0.value)') IS NOT NULL"
+        }).joined(separator: " UNION ")
+        let keys = try run(
+            """
+            WITH n AS (
+                SELECT \(Self.story) AS story, source, score, published_at, extra FROM items
+                WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled)
+            ),
+            c AS (SELECT story, COUNT(*) AS sources FROM (\(carriers)) GROUP BY story)
+            SELECT n.story FROM n JOIN c ON c.story = n.story GROUP BY n.story
+            ORDER BY MAX(c.sources) DESC, COALESCE(MAX(n.score), 0) DESC, MAX(n.published_at) DESC, n.story
+            LIMIT ?
+            """,
+            [start.timeIntervalSince1970, Constants.newsListLimit]
+        ) { Self.text($0, 0) ?? "" }
+        let members = Dictionary(grouping: try stories(keys, now: now), by: { $0.clusterID ?? $0.id })
+        return keys.compactMap { key in
+            let all = members[key] ?? []
+            let inPeriod = all.filter { $0.publishedAt >= start }
+            guard let lead = inPeriod.first(where: { !Item.communities.contains($0.source) }) ?? inPeriod.first
+            else { return nil }
+            return Story(item: lead, others: all.filter { $0.id != lead.id })
+        }
+    }
+
+    /// Every news item of the window in these stories (cluster ids, or the id of an item in
+    /// no cluster), oldest first, without the sources that are off. Also what the app reads
+    /// for the other sources of a saved story.
+    public func stories(_ keys: [String], now: Date = Date()) throws -> [Item] {
+        guard !keys.isEmpty else { return [] }
+        return try items(
+            """
+            WHERE kind = 'news' AND \(Self.story) IN (\(keys.map { _ in "?" }.joined(separator: ", ")))
+                AND published_at >= ? AND \(Self.enabled) ORDER BY published_at, id
+            """,
+            keys + [Constants.windowStart(now: now).timeIntervalSince1970]
         )
     }
+
+    /// A row's story: its cluster, or the row itself when it is in none.
+    private static let story = "COALESCE(cluster_id, id)"
 
     /// Saved view: every saved item of any age, newest first.
     public func saved() throws -> [Item] {
@@ -261,6 +308,24 @@ public actor Store {
 
     public func setEnabled(_ enabled: Bool, source: String) throws {
         try run(enabled ? "DELETE FROM disabled_sources WHERE source = ?" : "INSERT OR IGNORE INTO disabled_sources VALUES (?)", [source])
+    }
+
+    /// The labels the user ticked for Papers; empty means every paper. The app and the CLI
+    /// share it, like the disabled sources.
+    public func shownTopics() throws -> Set<Topic> {
+        Set(try run("SELECT topic FROM shown_topics", []) { Self.text($0, 0).flatMap(Topic.init(rawValue:)) }.compactMap { $0 })
+    }
+
+    public func setShownTopics(_ topics: Set<Topic>) throws {
+        try run("BEGIN")
+        do {
+            try run("DELETE FROM shown_topics")
+            for topic in topics { try run("INSERT INTO shown_topics VALUES (?)", [topic.rawValue]) }
+            try run("COMMIT")
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
     }
 
     public func sourceState(for source: String) throws -> SourceState? {
