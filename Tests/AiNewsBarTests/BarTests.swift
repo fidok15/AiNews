@@ -2,6 +2,7 @@ import AppKit
 import AiNewsCore
 import Combine
 import Foundation
+import SwiftUI
 import Testing
 @testable import AiNewsBar
 
@@ -18,22 +19,67 @@ import Testing
     }
 }
 
-@MainActor @Test func topicsFilterPapersAndClear() async throws {
+@MainActor @Test func topicLabelsAreTickedInTheStoreAndAnyTickedLabelMatches() async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
+    let store = try #require(model.store)
     model.select(Tab.papers)
     let all = model.entries
+    #expect(model.topics.isEmpty)
     #expect(all.allSatisfy { $0.item.topics.count <= Topic.maximumLabels })
-    let topic = try #require(all.flatMap(\.item.topics).first { topic in all.contains { !$0.item.topics.contains(topic) } })
-    // The filtered list is the store's top of the period within the topic, ranked from 1.
-    await model.filter(topic: topic)
+    let labels = all.flatMap(\.item.topics)
+    let topic = try #require(labels.first { topic in all.contains { !$0.item.topics.contains(topic) } })
+    let second = try #require(labels.first { $0 != topic })
+
+    // A row's chip shows only its label: the store's top of the period within it, ranked from 1.
+    await model.showOnly(topic)
+    #expect(model.topics == [topic])
+    #expect(try await store.shownTopics() == [topic])
     #expect(!model.entries.isEmpty && model.entries.allSatisfy { $0.item.topics.contains(topic) })
     #expect(model.entries.map(\.rank) == Array(1...model.entries.count))
-    #expect(model.entries.map(\.id) == (try await model.store?.papers(period: .weekly, topic: topic).map(\.id)))
-    // The same topic again clears the filter.
-    await model.filter(topic: topic)
-    #expect(model.entries.map(\.id) == all.map(\.id))
+    #expect(model.entries.map(\.id) == (try await store.papers(period: .weekly, topics: [topic]).map(\.id)))
+
+    // The menu ticks a second label: a paper with either one is shown.
+    await model.setTopic(second, shown: true)
+    #expect(try await store.shownTopics() == [topic, second])
+    #expect(model.entries.allSatisfy { !Set($0.item.topics).isDisjoint(with: [topic, second]) })
+    #expect(model.entries.count >= all.filter { $0.item.topics.contains(topic) }.count)
+
+    // A chip with more labels ticked shows only its own; the same chip again shows all.
+    await model.showOnly(topic)
+    #expect(model.topics == [topic])
+    await model.showOnly(topic)
+    #expect(model.topics.isEmpty && model.entries.map(\.id) == all.map(\.id))
+
+    // What is stored is what the app shows, whoever stored it (the CLI, a restart).
+    try await store.setShownTopics([second])
+    await model.reload(animated: false)
+    #expect(model.topics == [second])
+
+    // Escape clears the filter.
+    #expect(model.handle(key: .escape, characters: ""))
+    for _ in 0..<100 where !model.topics.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(model.topics.isEmpty && model.entries.map(\.id) == all.map(\.id))
+}
+
+/// The list builds only the rows on screen. With an eager stack every row was built, laid
+/// out and animated on each change of tab, period, cursor or data: 470 News rows took
+/// 160 to 410 ms per switch and 114 ms per arrow key. Counting rows needs no clock.
+@MainActor @Test func theListBuildsOnlyTheRowsOnScreen() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .papers, period: .monthly)
+    let count = model.entries.count
+    #expect(count > 12)
+    Row.made = 0
+    let host = NSHostingView(rootView: RootView().environmentObject(model))
+    host.frame = CGRect(origin: .zero, size: Layout.popover)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    #expect(Row.made > 0 && Row.made < count, "\(Row.made) of \(count)")
 }
 
 @MainActor @Test func agesAreShort() {
@@ -56,19 +102,20 @@ import Testing
     model.frozenTime = 1000
     await model.start()
 
-    // The three periods differ, and none has more than ten papers or repositories.
+    // The three periods differ, and none has more papers or repositories than its limit.
     let papers = Period.allCases.map { model.papers[$0] ?? [] }
     let repos = Period.allCases.map { model.repos[$0] ?? [] }
     #expect(Set(papers.map { $0.map(\.id) }).count == 3)
     #expect(Set(repos.map { $0.map(\.id) }).count == 3)
-    #expect((papers + repos).allSatisfy { !$0.isEmpty && $0.count <= Constants.paperListLimit })
+    #expect(papers.allSatisfy { !$0.isEmpty && $0.count <= Constants.paperListLimit })
+    #expect(repos.allSatisfy { !$0.isEmpty && $0.count <= Constants.repoListLimit })
 
     // A company post leads its cluster, with the community threads folded under it.
-    let rows = (model.news[.weekly] ?? []).flatMap(\.rows)
+    let rows = model.news[.weekly] ?? []
     let story = try #require(rows.first { $0.item.source == "openai" })
     #expect(Set(story.others.map(\.source)) == ["hackernews", "reddit"])
     #expect(!rows.contains { $0.item.source == "reddit" && $0.item.clusterID != nil })
-    let monthly = (model.news[.monthly] ?? []).flatMap(\.rows).count
+    let monthly = (model.news[.monthly] ?? []).count
     #expect(monthly > rows.count)
 
     // One of each kind is pinned in the demo data.
@@ -115,18 +162,18 @@ import Testing
     nonisolated(unsafe) var mixed = false
     let watch = model.$papers.sink { papers in
         MainActor.assumeIsolated {
-            guard let topic = model.topic else { return }
-            if papers.values.joined().contains(where: { !$0.topics.contains(topic) }) { mixed = true }
+            guard !model.topics.isEmpty else { return }
+            if papers.values.joined().contains(where: { Set($0.topics).isDisjoint(with: model.topics) }) { mixed = true }
         }
     }
     // The second pick lands after 0, 1, 2... of the first reload's questions to the store:
     // each wait here is one round trip to the same actor the reload is queued on.
     for answered in 0..<14 {
-        await model.filter(topic: nil)
-        let picking = Task { await model.filter(topic: first) }
+        await model.setTopics([])
+        let picking = Task { await model.setTopics([first]) }
         await Task.yield()
         for _ in 0..<answered { _ = try await store.saved() }
-        if model.topic != second { await model.filter(topic: second) }
+        if model.topics != [second] { await model.setTopics([second]) }
         await picking.value
     }
     watch.cancel()
@@ -152,7 +199,7 @@ import Testing
     await model.setEnabled(false, source: source)
 
     // Its rows leave News, also as another source of a story; a pinned one stays in Saved.
-    let rows = Period.allCases.flatMap { (model.news[$0] ?? []).flatMap(\.rows) }
+    let rows = Period.allCases.flatMap { model.news[$0] ?? [] }
     #expect(!rows.contains { $0.item.source == source || $0.others.contains { $0.source == source } })
     #expect(model.saved.contains { $0.id == pinned.id })
     #expect(model.sources.first { $0.id == source }.map(model.statusLine) == "\(Fmt.sourceName(source)): off")
@@ -219,4 +266,74 @@ import Testing
     #expect(AppModel.openWeb("http://example.com/a", open: open))
     #expect(AppModel.openWeb("HTTPS://example.com/b", open: open))
     #expect(opened.map(\.absoluteString) == ["http://example.com/a", "HTTPS://example.com/b"])
+}
+
+/// Records every request and answers each with a 404; nothing reaches the network.
+private actor Recorder: HTTPClient {
+    var urls: [URL] = []
+    func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+        urls.append(url)
+        return HTTPResponse(status: 404)
+    }
+}
+
+/// A section of the gear menu turns off as one: every source of it is off, and a refresh
+/// asks none of them. Turned on again, the section is fetched in a single refresh.
+@MainActor @Test func aSectionTurnsOffAsOneAndIsNotRequested() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    let media = model.sources(in: .media).map(\.id)
+    #expect(media.count == 5)
+
+    await model.setEnabled(false, sources: media, name: "Media")
+    #expect(try await store.disabledSources() == Set(media))
+    #expect(model.sources(in: .media).allSatisfy { !$0.enabled })
+    let http = Recorder()
+    let summary = try await Refresh.run(store: store, http: http, adapters: Adapters.all)
+    #expect(!summary.sources.contains { media.contains($0.source) })
+    let hosts = Set(await http.urls.compactMap(\.host))
+    #expect(!hosts.isEmpty)
+    for host in ["www.theverge.com", "techcrunch.com", "arstechnica.com", "www.technologyreview.com", "the-decoder.com"] {
+        #expect(!hosts.contains(host), "\(host)")
+    }
+
+    // On again: one refresh for the whole section.
+    nonisolated(unsafe) var refreshes = 0
+    let watch = model.$refreshing.sink { if $0 { refreshes += 1 } }
+    await model.setEnabled(true, sources: media, name: "Media")
+    watch.cancel()
+    #expect(refreshes == 1)
+    #expect(try await store.disabledSources().isEmpty)
+}
+
+/// A category (a tab) whose sources are all off stays, says so and offers to turn them
+/// back on, and a refresh does not ask any of its sources.
+@MainActor @Test func aTabWhoseSourcesAreOffSaysSo() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.select(Tab.github)
+    #expect(!model.tabIsOff)
+    await model.setEnabled(false, source: "github_trending")
+    #expect(model.entries.isEmpty && model.tabIsOff)
+    #expect(model.emptyText == "GitHub is off.\nTurn it on here or in the gear menu.")
+    #expect(model.turnOnLabel == "Turn on GitHub")
+
+    model.select(Tab.news)
+    let news = model.sources(feeding: .news).map(\.id)
+    #expect(!news.contains("hf_papers") && !news.contains("github_trending") && news.count == Adapters.all.count - 2)
+    await model.setEnabled(false, sources: news, name: "News")
+    // Only the demo's Reddit rows are left, a source the app does not fetch.
+    #expect(model.tabIsOff && model.entries.allSatisfy { $0.item.source == "reddit" })
+    #expect(model.emptyText == "Every news source is off.\nTurn them on here or in the gear menu.")
+    // The News category off: a refresh asks only Papers and GitHub.
+    let http = Recorder()
+    let summary = try await Refresh.run(store: try #require(model.store), http: http, adapters: Adapters.all)
+    #expect(Set(summary.sources.map(\.source)) == ["hf_papers"])
+    #expect(Set(await http.urls.compactMap(\.host)).isSubset(of: ["huggingface.co", "export.arxiv.org"]))
+    // Papers still has its source.
+    model.select(Tab.papers)
+    #expect(!model.tabIsOff && !model.entries.isEmpty)
 }

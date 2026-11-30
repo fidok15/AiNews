@@ -51,7 +51,11 @@ public struct Item: Sendable, Codable, Equatable {
 
     /// The sources that link to other people's articles and discuss them. When one of them
     /// and a publisher store the same url, the row is the publisher's (Store.upsert).
-    public static let communities: Set<String> = ["hackernews", "lobsters"]
+    public static var communities: Set<String> { Set(discussionKeys.keys) }
+
+    /// Each community's key in `extra` for its discussion. A publisher's row that a
+    /// community links to carries that key, so the community counts as one of its sources.
+    public static let discussionKeys = ["hackernews": "hn_url", "lobsters": "lobsters_url"]
 
     /// Stable id for a canonical key (arXiv id for papers, normalised URL for news and
     /// repositories):
@@ -61,5 +65,18 @@ public struct Item: Sendable, Codable, Equatable {
             .prefix(8)
             .map { String(format: "%02x", $0) }
             .joined()
+    }
+}
+
+/// One News story: the item that leads it and the other items about the same thing
+/// (its cluster), oldest first.
+public struct Story: Sendable, Equatable, Identifiable {
+    public let item: Item
+    public let others: [Item]
+    public var id: String { item.id }
+
+    public init(item: Item, others: [Item]) {
+        self.item = item
+        self.others = others
     }
 }

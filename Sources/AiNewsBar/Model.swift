@@ -37,19 +37,6 @@ struct SourceLine: Identifiable, Equatable {
     var enabled = true
 }
 
-/// A headline, with the other items that carry the same story.
-struct NewsRow: Identifiable {
-    let item: Item
-    let others: [Item]
-    var id: String { item.id }
-}
-
-struct NewsDay: Identifiable {
-    let day: Date
-    let rows: [NewsRow]
-    var id: Date { day }
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     let store: Store?
@@ -59,13 +46,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var period: Period = .weekly
     @Published private(set) var papers: [Period: [Item]] = [:]
     @Published private(set) var repos: [Period: [Item]] = [:]
-    @Published private(set) var news: [Period: [NewsDay]] = [:]
+    /// The top stories of each period, each with its other sources (`Store.news`).
+    @Published private(set) var news: [Period: [Story]] = [:]
     @Published private(set) var saved: [Item] = []
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
 
-    /// Papers shows only this topic while it is set: the top of each period within it.
-    @Published private(set) var topic: Topic?
+    /// The labels ticked for Papers, as stored; empty shows every paper.
+    @Published private(set) var topics: Set<Topic> = []
     @Published var cursorID: String?
     /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
@@ -82,6 +70,7 @@ final class AppModel: ObservableObject {
     /// Demo mode fetches nothing, so it says when it last pretended to.
     private var demoFetched = Date().addingTimeInterval(-12 * 60)
 
+    /// The stories of the saved news items, for their other sources.
     private var clusters: [String: [Item]] = [:]
     /// Counts reloads, so one that a newer reload overtook publishes nothing.
     private var reloads = 0
@@ -120,20 +109,22 @@ final class AppModel: ObservableObject {
 
     func reload(animated: Bool = true) async {
         guard let store else { return }
-        // The topic is read once: every period is asked for the same one, whatever is
-        // picked while the store answers.
+        // Only what is shown is read: the capped lists and the stories of saved news.
         reloads += 1
-        let (reload, topic) = (reloads, topic)
+        let reload = reloads
         do {
             let now = Date()
-            let all = try await store.items(since: Constants.windowStart(now: now))
-            var papers: [Period: [Item]] = [:], repos: [Period: [Item]] = [:], news: [Period: [Item]] = [:]
+            // The labels are read once: every period is asked for the same ones.
+            let topics = try await store.shownTopics()
+            var papers: [Period: [Item]] = [:], repos: [Period: [Item]] = [:], news: [Period: [Story]] = [:]
             for period in Period.allCases {
-                papers[period] = try await store.papers(period: period, topic: topic, now: now)
+                papers[period] = try await store.papers(period: period, topics: topics, now: now)
                 repos[period] = try await store.repos(period: period, now: now)
                 news[period] = try await store.news(period: period, now: now)
             }
             let pinned = try await store.saved()
+            let keys = Set(pinned.filter { $0.kind == .news }.compactMap(\.clusterID))
+            let stories = try await store.stories(keys.sorted(), now: now)
             let off = try await store.disabledSources()
             var lines: [SourceLine] = []
             for adapter in Adapters.all {
@@ -143,16 +134,15 @@ final class AppModel: ObservableObject {
                     lastFetch: fetched, error: failures[adapter.source], enabled: !off.contains(adapter.source)
                 ))
             }
-            // A newer reload has started, with the topic as it is now: this one is obsolete.
+            // A newer reload has started, with the labels as they are now: this one is obsolete.
             guard reload == reloads else { return }
             withAnimation(animated ? Motion.reload : nil) {
                 self.now = now
-                // A source that is off is not among a story's other sources either.
-                clusters = Dictionary(grouping: all.filter { $0.clusterID != nil && !off.contains($0.source) }, by: { $0.clusterID ?? "" })
-                    .mapValues { $0.sorted { $0.publishedAt < $1.publishedAt } }
+                clusters = Dictionary(grouping: stories, by: { $0.clusterID ?? "" })
+                self.topics = topics
                 self.papers = papers
                 self.repos = repos
-                self.news = news.mapValues(days)
+                self.news = news
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
                 sources = lines
@@ -166,33 +156,9 @@ final class AppModel: ObservableObject {
         errorText = "Could not read the stored items (\(error)). Try Refresh. If it keeps failing, quit and reopen AiNews."
     }
 
-    /// NEWS ORDER. The one place that decides how headlines are ordered within a period:
-    /// newest first, scored community posts and unscored company posts alike, as the store
-    /// returns them. Change it here when core settles how the two kinds mix.
-    private func ordered(_ items: [Item]) -> [Item] { items }
-
-    /// Groups headlines by local day. A story carried by several sources shows once, with
-    /// the rest folded beneath it. The company's own post leads when there is one, so a
-    /// mixed cluster reads as the post with its discussion attached; otherwise the earliest.
-    private func days(_ items: [Item]) -> [NewsDay] {
-        var leads: [String: Item] = [:]
-        for item in items.reversed() {
-            guard let cluster = item.clusterID else { continue }
-            if leads[cluster].map({ $0.isCommunity && !item.isCommunity }) ?? true { leads[cluster] = item }
-        }
-        let rows = ordered(items).compactMap { item -> NewsRow? in
-            guard let cluster = item.clusterID else { return NewsRow(item: item, others: []) }
-            guard leads[cluster]?.id == item.id else { return nil }
-            return NewsRow(item: item, others: others(for: item))
-        }
-        return Dictionary(grouping: rows, by: { Calendar.current.startOfDay(for: $0.item.publishedAt) })
-            .map { NewsDay(day: $0.key, rows: $0.value) }
-            .sorted { $0.day > $1.day }
-    }
-
     // MARK: What is on screen
 
-    var newsDays: [NewsDay] { news[period] ?? [] }
+    var stories: [Story] { news[period] ?? [] }
 
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
@@ -207,7 +173,7 @@ final class AppModel: ObservableObject {
     var cursorList: [Item] {
         switch tab {
         case .news:
-            newsDays.flatMap(\.rows).flatMap { row in
+            stories.flatMap { row in
                 [row.item] + (expanded.contains(row.id) ? row.others : [])
             }
         case .papers, .github: ranked
@@ -243,14 +209,38 @@ final class AppModel: ObservableObject {
     /// Turns a source on or off for the app and the CLI alike. On fetches it right away
     /// (the days it missed, by its last fetch); off only takes its items out of the lists.
     func setEnabled(_ enabled: Bool, source: String) async {
+        await setEnabled(enabled, sources: [source], name: Fmt.sourceName(source))
+    }
+
+    /// Turns several sources on or off at once: a section of the gear menu, or every source
+    /// behind a tab. Turned on, they are fetched in one refresh, not one per source.
+    func setEnabled(_ enabled: Bool, sources ids: [String], name: String) async {
         guard let store else { return }
         do {
-            try await store.setEnabled(enabled, source: source)
+            for id in ids { try await store.setEnabled(enabled, source: id) }
         } catch {
-            errorText = "Could not turn \(Fmt.sourceName(source)) \(enabled ? "on" : "off") (\(error)). Try again."
+            errorText = "Could not turn \(name) \(enabled ? "on" : "off") (\(error)). Try again."
+            await reload()
             return
         }
         if enabled, !refreshing { await refresh() } else { await reload() }
+    }
+
+    /// The sources of one section of the gear menu.
+    func sources(in group: SourceGroup) -> [SourceLine] {
+        sources.filter { (Sources.all[$0.id]?.group ?? .companies) == group }
+    }
+
+    /// The sources that feed a tab: Papers and GitHub have one each, News all the others.
+    /// Saved is fed by none: it keeps what was pinned.
+    func sources(feeding tab: Tab) -> [SourceLine] {
+        let papers = HFPapersAdapter().source, github = GitHubTrendingAdapter().source
+        return switch tab {
+        case .papers: sources.filter { $0.id == papers }
+        case .github: sources.filter { $0.id == github }
+        case .news: sources.filter { $0.id != papers && $0.id != github }
+        case .saved: []
+        }
     }
 
     // MARK: Launch at login
@@ -288,10 +278,29 @@ final class AppModel: ObservableObject {
         withAnimation(Motion.period) { self.period = period }
     }
 
-    /// Filters Papers to a topic; the same topic again, or nil, clears the filter.
-    func filter(topic key: Topic?) async {
+    /// Ticks or unticks one label of the Papers filter.
+    func setTopic(_ topic: Topic, shown: Bool) async {
+        var topics = self.topics
+        if shown { topics.insert(topic) } else { topics.remove(topic) }
+        await setTopics(topics)
+    }
+
+    /// A topic chip on a row: Papers shows only that label; the same chip again, when it
+    /// is the only one ticked, shows every paper.
+    func showOnly(_ topic: Topic) async {
+        await setTopics(topics == [topic] ? [] : [topic])
+    }
+
+    /// Stores the labels Papers shows, for the app and the CLI alike; empty shows all.
+    func setTopics(_ topics: Set<Topic>) async {
+        guard let store else { return }
         cursorID = nil
-        topic = key == topic ? nil : key
+        do {
+            try await store.setShownTopics(topics)
+        } catch {
+            errorText = "Could not change the topics (\(error)). Try again."
+            return
+        }
         await reload()
     }
 
@@ -439,8 +448,8 @@ final class AppModel: ObservableObject {
         case .escape:
             if !expanded.isEmpty {
                 withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
-            } else if tab == .papers, topic != nil {
-                Task { await filter(topic: nil) }
+            } else if tab == .papers, !topics.isEmpty {
+                Task { await setTopics([]) }
             } else {
                 // Nothing to fold back: the popover takes escape and closes.
                 return false

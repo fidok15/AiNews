@@ -9,7 +9,10 @@ public enum Constants {
     /// Must cover the longest period.
     public static let windowDays = 30
     /// Each Papers list (daily, weekly, monthly) shows at most this many papers.
-    public static let paperListLimit = 10
+    public static let paperListLimit = 30
+    /// Each News list shows at most this many stories. A story is a cluster with its
+    /// other sources folded beneath it, so a list can hold more items than this.
+    public static let newsListLimit = 20
     /// Each Repos list shows at most this many repositories.
     public static let repoListLimit = 10
     /// How far back the weekly and monthly lists reach.
