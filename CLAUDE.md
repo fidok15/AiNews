@@ -155,6 +155,10 @@ it was given. After a successful fetch the refresh writes the returned
 validators back with `last_fetch = now`; a source that failed keeps its old
 row. `state.lastFetch` also tells the HF adapter which days it has already
 fetched once, and the Anthropic adapter which articles it has already opened.
+`state.owed` / `FetchResult.owed` are the requests that failed and are tried
+again on later fetches: Hugging Face days, Anthropic article URLs (stored in
+`source_state.owed`, separated by spaces). A source's items and its
+`source_state` row are written in one transaction (`Store.commit`).
 GitHub trending has three pages but one `etag` field: it stores the three
 ETags joined with a space, in daily, weekly, monthly order.
 
@@ -180,7 +184,10 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   adds it in one transaction and gives the rows already saved their `published_at`
   (the order Saved had), so no saved row is lost or changed otherwise. When two
   processes migrate at once, the one that loses finds the column and goes on.
-- `source_state(source, etag, last_modified, last_fetch)`: for conditional GET.
+- `source_state(source, etag, last_modified, last_fetch, owed)`: for conditional GET,
+  and what a source still owes (above). `owed` came after the first release and is
+  added on open like `saved_at`: one `BEGIN IMMEDIATE` transaction that looks for the
+  column again inside it, so two processes opening the file at once migrate once.
 - `disabled_sources(source)`: the sources the user turned off in the gear menu, one
   row each (`Store.disabledSources`, `Store.setEnabled`). The app and the CLI share it.
   `Refresh.run` drops these adapters before any request, so a source that is off gets
@@ -188,8 +195,13 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   arXiv categories lookup (`Refresh.labelPapers`) does not run either. Papers, News and
   Repos leave out an off source's items (`source NOT IN disabled_sources`); Saved keeps
   them and nothing is deleted, so the window cleanup removes them as usual. A merged
-  news row has the company's `source` and follows the company. Turned back on, a source
-  fetches what it missed by its `last_fetch`, as after any gap.
+  news row has the company's `source` and follows the company, but a community that
+  is off adds nothing to its rank in News (neither as a source nor by points).
+  Turned back on, a source fetches what it missed by its `last_fetch`, as after any
+  gap. During a refresh: a source turned off gets no further request from it (every
+  request checks, `Refresh.WhileOn`; with `hf_papers` the arXiv lookup too), its
+  answer is not stored and it has no entry; a source turned on is fetched by a
+  follow-up pass before `Refresh.run` returns, its entry after the others.
 - `shown_topics(topic)`: the topic labels the user ticked for Papers, one row each
   (`Store.shownTopics`; `Store.setTopic` ticks or unticks one label, so two toggles
   never overwrite each other; `Store.setShownTopics` replaces the whole set). Empty
@@ -216,10 +228,25 @@ repositories, see "Trending is a snapshot" below.
    score, because Lobsters has none; only a news item takes a row over.
    Papers and repositories keep the plain replace, except that a paper keeps
    `arxiv_categories` and `topics`, which the refresh owns and the adapter
-   does not return.
+   does not return; the label pass writes only those two keys, in SQLite
+   (`Store.setLabels`, `json_set`). Kinds never mix on one row: a paper or a
+   repository owns its url. A story that links to one (a Hacker News post of a
+   trending repository or an arXiv abstract) changes nothing and is not in
+   News; a paper or repository arriving where such a story is takes the row
+   over whole, id and kind included, keeping `saved` and `cluster_id`. This is
+   a rule in the upsert (`DO UPDATE ... WHERE`) rather than identity by
+   (kind, url): that would need a table rebuild and new repository ids, for a
+   story the paper or repository tab already shows.
 3. **Cleanup spares saved items.**
-   `DELETE FROM items WHERE published_at < :cutoff AND saved = 0`.
+   `DELETE FROM items WHERE MAX(published_at, <post dates>) < :cutoff AND saved = 0`.
    Saved items stay forever with their full content, so they work offline.
+   A merged news row (a publisher's row a community links to) is kept while any
+   of its parts is in the window: the upsert stores each community post's own
+   date in `extra` (`Item.postedKeys`: `hn_posted_at`, `lobsters_posted_at`;
+   the store strips them when it reads a row). So a community that fetches the
+   post again merges into the publisher's row instead of storing a row of its
+   own, and once every part is out of the window no source returns it again.
+   The row is listed in News by the publisher's date.
 
 Trending is a snapshot, not an archive, so for `kind = 'repo'` the window is
 the current snapshot instead of 30 days:
@@ -228,7 +255,8 @@ the current snapshot instead of 30 days:
   answer `304`, nothing. Every item of one fetch has the same `fetched_at`,
   so the repositories with the newest `fetched_at` are exactly what the
   pages showed when they last changed. A `304` writes no rows and the newest
-  ones stay current.
+  ones stay current; the snapshot's age is the last fetch that answered
+  (`source_state.last_fetch`, a `304` included), not when it last changed.
 - The upsert (rule 2, unchanged) replaces `extra`, which drops the
   `stars_<period>` key of a period whose page the repository left.
 - Cleanup deletes an unsaved repository as soon as a newer snapshot does not
@@ -266,7 +294,8 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   that gained the most stars in the period (`stars_<period>`), not the 10
   with the most stars in total. GitHub decides what is on a page (15 to 25
   repositories, in its own order); the view only re-ranks and caps them. A
-  snapshot older than the 30 day window is not shown.
+  snapshot the pages last confirmed before the 30 day window is not shown.
+  A trending source's `windowCount` is the current snapshot (`Store.trending`).
 - Saved: `Store.saved()`, `saved = 1` in the tabs' order (news, papers,
   repositories), each kind most recently saved first (`saved_at`).
 
@@ -321,16 +350,25 @@ News and Lobsters stand in for all three as the community sources.
   validators (see the table) are fetched in full every time.
 - HF Papers is fetched per day: the whole window on the first run (31
   requests), afterwards only the last 3 days (upvotes still move there) plus
-  any days missed since the last fetch. Older days are fetched once.
+  any days missed since the last fetch. Older days are fetched once; a day that
+  failed (no answer, any status but 200, unreadable) is owed and asked again on
+  every refresh until it answers or leaves the window.
 - Hacker News is 1 request per refresh: the whole window on the first run,
   afterwards only stories created in the last 3 days (points still move
   there) plus any days missed since the last fetch.
 - Anthropic opens only articles whose sitemap `lastmod` is newer than the
-  last successful fetch, at most 60 per refresh.
+  last successful fetch, plus the ones owed, at most 60 per refresh. An
+  article that answered 404 or 410 is gone; one that failed otherwise is owed
+  and opened again, also after a sitemap `304`, while the sitemap lists it in
+  the window.
 - GitHub trending is 3 conditional requests per refresh. When some pages
   answer `304` and others do not, the unchanged ones are requested again in
   full (5 requests at most), because the snapshot is only stored whole.
 - A source the user turned off is not requested at all (`disabled_sources`).
+- One refresh of a database at a time, across processes: `Refresh.run` takes an
+  advisory lock (`flock`) on `<database>.refresh` and throws `RefreshBusy` when
+  another refresh holds it. The kernel releases it when the process ends, so a
+  crash cannot leave it held.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
 - One failing source must not fail the refresh: log it and continue. Every source

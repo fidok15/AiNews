@@ -307,13 +307,17 @@ public actor Store {
     /// else the earliest; and its other sources from the whole window.
     public func news(period: Period, now: Date = Date()) throws -> [Story] {
         let start = Constants.dayStart(daysBefore: period.days, now: now)
+        // A community that is off counts neither as a source of a row it links to nor by its
+        // points. Points are Hacker News's: the only community with a score.
+        let off = "(SELECT source FROM disabled_sources)"
         let carriers = (["SELECT story, source FROM n"] + Item.discussionKeys.sorted { $0.key < $1.key }.map {
-            "SELECT story, '\($0.key)' FROM n WHERE json_extract(extra, '$.\($0.value)') IS NOT NULL"
+            "SELECT story, '\($0.key)' FROM n WHERE json_extract(extra, '$.\($0.value)') IS NOT NULL AND '\($0.key)' NOT IN \(off)"
         }).joined(separator: " UNION ")
         let keys = try run(
             """
             WITH n AS (
-                SELECT \(Self.story) AS story, source, score, published_at, extra FROM items
+                SELECT \(Self.story) AS story, source,
+                    CASE WHEN 'hackernews' IN \(off) THEN NULL ELSE score END AS score, published_at, extra FROM items
                 WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled)
             ),
             c AS (SELECT story, COUNT(*) AS sources FROM (\(carriers)) GROUP BY story)

@@ -537,3 +537,19 @@ private func community(points: Int, comments: Int) -> Item {
         await #expect(throws: StoreError.self) { try await store.run("SELECT ?", ["a", "b"]) }
     }
 }
+
+/// A community that is off adds nothing to a story's rank: neither as one of its sources
+/// nor by its points, also on a publisher's row it links to.
+@Test func aCommunityThatIsOffDoesNotRankNews() async throws {
+    try await withStore { store in
+        let linked = company(), alone = Item(
+            id: Item.makeID(canonicalKey: "https://example.com/other"), kind: .news, source: "openai",
+            title: "Something else entirely", url: "https://example.com/other",
+            publishedAt: now.addingTimeInterval(-day), fetchedAt: now)
+        try await store.upsert([linked, community(points: 900, comments: 10), alone])
+        #expect(try await store.news(period: .weekly, now: now).map(\.item.id) == [linked.id, alone.id])
+        try await store.setEnabled(false, source: "hackernews")
+        // One source each, no points: the newer story first.
+        #expect(try await store.news(period: .weekly, now: now).map(\.item.id) == [alone.id, linked.id])
+    }
+}
