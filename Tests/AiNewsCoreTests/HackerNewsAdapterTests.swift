@@ -161,8 +161,8 @@ private func state(lastFetch: Date?) -> SourceState {
 
     @Test func otherStatusesAndUnexpectedBodiesThrow() async throws {
         for (response, message) in [
-            (HTTPResponse(status: 503), "hackernews: search returned HTTP 503"),
-            (HTTPResponse(status: 200, body: Data("<html>".utf8)), "hackernews: search response has no hits"),
+            (HTTPResponse(status: 503), "the search answered HTTP 503"),
+            (HTTPResponse(status: 200, body: Data("<html>".utf8)), "the search answer has no hits"),
         ] {
             do {
                 _ = try await adapter.fetch(since: since, http: FakeHTTP(response), state: nil)

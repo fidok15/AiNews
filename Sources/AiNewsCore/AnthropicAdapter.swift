@@ -24,11 +24,11 @@ public struct AnthropicAdapter: SourceAdapter {
             return FetchResult(items: [], etag: state?.etag, lastModified: state?.lastModified)
         }
         guard sitemap.status == 200 else {
-            throw ScrapeError("anthropic: sitemap returned HTTP \(sitemap.status)")
+            throw ScrapeError("the sitemap answered HTTP \(sitemap.status)")
         }
         let entries = Self.newsEntries(sitemap: String(decoding: sitemap.body, as: UTF8.self))
         guard !entries.isEmpty else {
-            throw ScrapeError("anthropic: no /news/ entries in the sitemap; its layout probably changed")
+            throw ScrapeError("the sitemap has no /news/ entries; its layout probably changed")
         }
 
         // The server sends no ETag or Last-Modified (checked live), so a 304 never comes.

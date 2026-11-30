@@ -247,8 +247,8 @@ private let fixtureDay = try! Date("2026-11-26T12:00:00Z", strategy: .iso8601)
         let http = FakeArxiv(.status(503))
 
         let summary = try await Refresh.run(store: store, http: http, adapters: [adapter], now: fixtureDay)
-        #expect(summary.sources == [.init(source: "hf_papers", itemCount: 3, error: nil)])
-        #expect(summary.categoriesError != nil)
+        #expect(summary.sources == [.init(source: "hf_papers", itemCount: 3, error: nil, windowCount: 3)])
+        #expect(summary.categoriesError == "arXiv answered HTTP 503; the next refresh retries")
         // Stored and labelled from the text alone; the categories are still unknown.
         let robot = try #require(try await store.item(id: Item.makeID(canonicalKey: "2611.33144")))
         #expect(robot.topics == [.robotics, .code, .agents])
