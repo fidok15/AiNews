@@ -280,12 +280,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func openURL(_ item: Item) {
-        if let url = URL(string: item.url) { NSWorkspace.shared.open(url) }
-    }
+    func openURL(_ item: Item) { Self.openWeb(item.url) }
 
-    func openDiscussion(_ item: Item) {
-        if let url = item.discussionURL.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+    func openDiscussion(_ item: Item) { Self.openWeb(item.discussionURL) }
+
+    /// The only way remote text reaches `NSWorkspace`: http or https with a host, nothing
+    /// else, so a feed cannot make a click open a file, mount a share or call another app.
+    @discardableResult
+    static func openWeb(_ raw: String?, open: (URL) -> Bool = NSWorkspace.shared.open) -> Bool {
+        guard let raw, Canonical.isWebURL(raw), let url = URL(string: raw) else { return false }
+        return open(url)
     }
 
     // MARK: Popover lifecycle

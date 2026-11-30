@@ -209,3 +209,14 @@ import Testing
     #expect(!merged.isCommunity)
     #expect(news("openai", [:]).discussion == nil)
 }
+
+@MainActor @Test func onlyWebLinksAreOpened() {
+    var opened: [URL] = []
+    let open: (URL) -> Bool = { opened.append($0); return true }
+    for bad in ["file:///Applications/Calculator.app", "x-myapp://run?cmd=1", "smb://server/share", "https://", nil] {
+        #expect(!AppModel.openWeb(bad, open: open))
+    }
+    #expect(AppModel.openWeb("http://example.com/a", open: open))
+    #expect(AppModel.openWeb("HTTPS://example.com/b", open: open))
+    #expect(opened.map(\.absoluteString) == ["http://example.com/a", "HTTPS://example.com/b"])
+}

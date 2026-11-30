@@ -48,7 +48,7 @@ public enum Refresh {
                     do {
                         let state = try await store.sourceState(for: source)
                         let result = try await adapter.fetch(since: since, http: http, state: state)
-                        try await store.upsert(result.items.map(Canonical.item))
+                        try await store.upsert(Canonical.items(result.items))
                         try await store.setSourceState(SourceState(
                             source: source, etag: result.etag, lastModified: result.lastModified, lastFetch: now
                         ))
