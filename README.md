@@ -128,7 +128,7 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
 - Settings is a window with the same switches as the gear menu and the topic menu, Launch at
   login, the version, Check for app updates and where the database is, with a button that
   shows it in Finder. It also sets how often the app refreshes by itself and whether opening
-  the popover refreshes; `ainews refresh` always refreshes. Appearance sets the theme (System, Light or Dark),
+  the popover refreshes, or that it refreshes only when you click Refresh; `ainews refresh` always refreshes. Appearance sets the theme (System, Light or Dark),
   the popover background (Regular Liquid Glass, or Solid, which Reduce Transparency always
   forces) and the accent colour of the selected period, pinned pins and the keyboard outline. A change there shows in the popover at once, and the other way round.
 - The dot next to the name is green when every source answered the last refresh, orange
@@ -162,7 +162,10 @@ source can be turned off in the gear menu.
   identifier or the list of things you pinned.
 - It refreshes at most once an hour, and when you open it after 15 minutes or more. Settings
   can change both: every 30 minutes, 1, 3 or 6 hours, once a day, once a week or never in the
-  background, and on open after 5, 15 or 60 minutes or never; the two are independent. The
+  background, and on open after 5, 15 or 30 minutes, 1, 3, 6 or 12 hours, a day or never; the
+  two are independent. "Only when I click Refresh" turns both off in one choice (and keeps
+  them for when you switch back): Refresh in the popover, in the menu bar icon's menu and the
+  R key still fetch, and so does turning a source on. The menu still says how old the data is. The
   background schedule counts from the last refresh, also across a restart or sleep. Once a
   day or a week still catches every paper and Hacker News story, but news feeds list only
   their latest posts (The Decoder about 2 days, The Verge about 5), so some news can be

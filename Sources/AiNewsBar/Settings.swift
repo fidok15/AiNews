@@ -57,24 +57,32 @@ struct SettingsView: View {
                 }
             }
             Section("Refresh") {
+                let manual = model.refreshSettings.manual
+                Picker(selection: model.refreshSetting(\.manual)) {
+                    Text("Automatically").tag(false)
+                    Text("Only when I click Refresh").tag(true)
+                } label: {
+                    Text("Refresh")
+                    Text("Clicking Refresh or turning a source on always fetches new data.")
+                }
+                .pickerStyle(.radioGroup)
                 Picker(selection: model.refreshSetting(\.background)) {
                     ForEach(RefreshSettings.backgroundChoices, id: \.self) { Text(Self.every($0)).tag($0) }
                 } label: {
                     Text("Background refresh")
-                    Text("Every 30 minutes is the most often: the sources change slowly, so refreshing more often "
-                        + "would only repeat requests that return nothing new. Off leaves Refresh and opening the popover. "
-                        + "Once a day or a week still gets every paper and Hacker News story, but busy news feeds "
-                        + "list only their latest posts, so some news can be missed, and GitHub trending is as old "
-                        + "as the last refresh.")
+                    Text(Self.backgroundHelp(model.refreshSettings.background))
                 }
+                .disabled(manual)
                 Toggle(isOn: model.refreshSetting(\.onOpen)) {
                     Text("Refresh when the popover opens")
-                    Text("Only when the data is older than the age below, whatever the background refresh is.")
+                    Text("Only when the data is older than the age below.")
                 }
+                .disabled(manual)
                 if model.refreshSettings.onOpen {
                     Picker("When older than", selection: model.refreshSetting(\.openAge)) {
-                        ForEach(RefreshSettings.openAgeChoices, id: \.self) { Text(Self.minutes($0)).tag($0) }
+                        ForEach(RefreshSettings.openAgeChoices, id: \.self) { Text(Self.age($0)).tag($0) }
                     }
+                    .disabled(manual)
                 }
             }
             Section("Sources") {
@@ -121,7 +129,22 @@ struct SettingsView: View {
         }
     }
 
-    static func minutes(_ seconds: TimeInterval) -> String { "\(Int(seconds) / 60) minutes" }
+    /// The help under Background refresh: why 30 minutes is the shortest, and with a day
+    /// or a week, what a long interval misses.
+    static func backgroundHelp(_ seconds: TimeInterval) -> String {
+        let help = "Every 30 minutes is the most often: the sources change slowly."
+        guard seconds >= 86_400 else { return help }
+        return help + " Busy news feeds list only their latest posts, so some news can be missed."
+    }
+
+    static func age(_ seconds: TimeInterval) -> String {
+        switch Int(seconds) {
+        case 86_400: "1 day"
+        case 3600: "1 hour"
+        case let s where s % 3600 == 0: "\(s / 3600) hours"
+        case let s: "\(s / 60) minutes"
+        }
+    }
 
     /// A switch with what it switches and, beneath, its state or the last outcome.
     private func toggle(_ title: String, outcome: String, isOn: Binding<Bool>) -> some View {

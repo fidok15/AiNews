@@ -449,17 +449,21 @@ public actor Store {
         func pick(_ key: String, _ choices: [TimeInterval], _ fallback: TimeInterval) -> TimeInterval {
             stored[key].map(TimeInterval.init).flatMap { choices.contains($0) ? $0 : nil } ?? fallback
         }
+        func flag(_ key: String, _ fallback: Bool) -> Bool {
+            stored[key].flatMap { $0 == 0 ? false : $0 == 1 ? true : nil } ?? fallback
+        }
         return RefreshSettings(
             background: pick("background_refresh", RefreshSettings.backgroundChoices, defaults.background),
-            onOpen: stored["open_refresh"].flatMap { $0 == 0 ? false : $0 == 1 ? true : nil } ?? defaults.onOpen,
-            openAge: pick("open_refresh_age", RefreshSettings.openAgeChoices, defaults.openAge)
+            onOpen: flag("open_refresh", defaults.onOpen),
+            openAge: pick("open_refresh_age", RefreshSettings.openAgeChoices, defaults.openAge),
+            manual: flag("manual_refresh", defaults.manual)
         )
     }
 
     public func setRefreshSettings(_ settings: RefreshSettings) throws {
         try transaction {
             for (key, value) in [("background_refresh", Int(settings.background)), ("open_refresh", settings.onOpen ? 1 : 0),
-                                 ("open_refresh_age", Int(settings.openAge))] {
+                                 ("open_refresh_age", Int(settings.openAge)), ("manual_refresh", settings.manual ? 1 : 0)] {
                 try run("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])
             }
         }

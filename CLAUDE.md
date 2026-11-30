@@ -218,7 +218,10 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
 - `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
   `Store.setRefreshSettings`, `RefreshSettings` in `Constants.swift`), one integer row per
   key: `background_refresh` (seconds, 0 is off), `open_refresh` (0 or 1),
-  `open_refresh_age` (seconds). A missing key, or a value that is not one of the choices
+  `open_refresh_age` (seconds), `manual_refresh` (0 or 1: only when the user clicks
+  Refresh; `RefreshSettings.manual`, read through `backgroundInterval` and `openRefreshAge`,
+  which are 0 and nil while it is on, so the two stored automatic values are kept for
+  switching back). A missing key, or a value that is not one of the choices
   (`RefreshSettings.backgroundChoices`, `openAgeChoices`) or not a whole number, reads as
   its default, which is the constant in `Constants`. It came after the first release as a
   new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
@@ -397,7 +400,10 @@ News and Lobsters stand in for all three as the community sources.
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes. These are the defaults (`Constants.backgroundRefreshInterval`,
   `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours,
-  once a day, once a week or off, and on open after 5, 15 or 60 minutes or never. 30 minutes is the shortest
+  once a day, once a week or off, and on open after 5, 15 or 30 minutes, 1, 3, 6 or 12 hours,
+  1 day or never. "Only when I click Refresh" (`RefreshSettings.manual`, default off) turns
+  both off in one choice and keeps their values; Refresh (popover, right-click menu, R) and
+  turning a source on still fetch, and the menu's "Updated Xm ago" stays. 30 minutes is the shortest
   on purpose: more often would only repeat requests that return nothing new. A change
   reschedules the background loop at once (`AppModel.scheduleBackground`); the new loop
   refreshes only when the data is older than its interval and a refresh attempted within
@@ -598,11 +604,14 @@ Settings (`Settings.swift`) is one standard window (a grouped `Form` of system c
 `NSWindow`, made on first use and brought forward after, activated because the app is an
 accessory; closing it only hides it). It holds the settings the popover has, through the
 same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
-topic label), so a change in one shows in the other at once, plus the two refresh settings
+topic label), so a change in one shows in the other at once, plus the refresh settings
 that live only here (`AppModel.refreshSetting`): General (Launch at login and
 Check for app updates, bundle only; the version; the database path with Show in Finder),
-Refresh (Background refresh, a `Picker`, with why 30 minutes is the shortest under it;
-Refresh when the popover opens, a toggle, and while on, the age, a `Picker`),
+Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
+the three below and keeps their values; Background refresh, a `Picker`, with why 30 minutes
+is the shortest under it and, for a day or a week only, that busy feeds can miss news
+(`SettingsView.backgroundHelp`); Refresh when the popover opens, a toggle, and while on,
+When older than, a `Picker`),
 Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
 "Appearance" below), Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
