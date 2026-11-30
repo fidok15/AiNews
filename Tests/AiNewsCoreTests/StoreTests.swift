@@ -286,6 +286,33 @@ private func community(points: Int, comments: Int) -> Item {
     }
 }
 
+@Test func aCommunityWithoutScoreStillGivesWayToThePublisher() async throws {
+    // Lobsters has no points: which side is the publisher goes by source, not by score.
+    let lobsters = Item(
+        id: Item.makeID(canonicalKey: articleURL), kind: .news, source: "lobsters",
+        title: "Mistral Large 4 weights released", url: articleURL,
+        publishedAt: now.addingTimeInterval(-1.5 * day),
+        extra: ["lobsters_url": "https://lobste.rs/s/abc123/mistral_large_4"], fetchedAt: now)
+    for companyFirst in [true, false] {
+        try await withStore { store in
+            for arrival in companyFirst ? [company(), lobsters] : [lobsters, company()] { try await store.upsert([arrival]) }
+            let row = try #require(try await store.item(id: company().id))
+            #expect(row.source == "mistral" && row.title == "Mistral Large 4 is open")
+            #expect(row.score == nil)
+            #expect(row.extra == lobsters.extra)
+        }
+    }
+    // A paper with the url of a story is not a publisher of news: the story stays the community's.
+    try await withStore { store in
+        try await store.upsert([lobsters])
+        try await store.upsert([Item(
+            id: Item.makeID(canonicalKey: "2611.00001"), kind: .paper, source: "hf_papers", title: "A paper",
+            url: articleURL, publishedAt: now, score: 40, fetchedAt: now)])
+        let row = try #require(try await store.item(id: lobsters.id))
+        #expect(row.source == "lobsters" && row.title == lobsters.title)
+    }
+}
+
 @Test func communityOnlyPostKeepsItsOwnTitleAndPapersStillReplaceExtra() async throws {
     try await withStore { store in
         try await store.upsert([community(points: 300, comments: 10)])

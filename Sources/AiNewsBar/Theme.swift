@@ -54,10 +54,14 @@ enum Tint {
     static let hackerNews: Hex = 0xF26522
 
     private static let sources: [String: Hex] = [
-        "openai": 0x19A37F, "anthropic": 0xC8704F, "deepmind": 0x5B6CF0, "google_deepmind": 0x5B6CF0,
-        "google_ai": 0x9B6BE8, "google": 0x9B6BE8, "mistral": 0xE5484D, "hf_blog": 0xD9A400,
-        "huggingface": 0xD9A400, "huggingface_blog": 0xD9A400, "nvidia": 0x76B900, "meta_ai": 0x1E9BF0,
-        "meta": 0x1E9BF0, "hackernews": hackerNews, "reddit": 0xE0507A,
+        "openai": 0x19A37F, "anthropic": 0xC8704F, "deepmind": 0x5B6CF0, "google_ai": 0x9B6BE8,
+        "mistral": 0xE5484D, "huggingface": 0xD9A400, "huggingface_blog": 0xD9A400, "nvidia": 0x76B900,
+        "meta_ai": 0x1E9BF0, "hackernews": hackerNews, "reddit": 0xE0507A,
+        "google_research": 0x4285F4, "microsoft_research": 0x00A4EF, "apple_ml": 0x8A94A6,
+        "the_verge": 0xE33CA0, "techcrunch": 0x0E9F5B, "ars_technica": 0xE36A2E,
+        "mit_tech_review": 0xD3343F, "the_decoder": 0x2BB3C0,
+        "simon_willison": 0x6E9F3A, "latent_space": 0x7C5CFF, "import_ai": 0xB8862B,
+        "lobsters": 0xC2362B,
     ]
 
     private static let languages: [String: Hex] = [

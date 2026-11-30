@@ -487,16 +487,8 @@ enum Fmt {
         return "\(seconds / 86_400)d ago"
     }
 
-    private static let names = [
-        "openai": "OpenAI", "deepmind": "DeepMind", "google_deepmind": "DeepMind",
-        "google_ai": "Google AI", "google": "Google AI", "mistral": "Mistral",
-        "hf_blog": "Hugging Face", "huggingface": "Hugging Face", "huggingface_blog": "Hugging Face",
-        "nvidia": "NVIDIA", "anthropic": "Anthropic", "meta_ai": "Meta AI", "meta": "Meta AI",
-        "hf_papers": "Hugging Face Papers", "hackernews": "Hacker News", "reddit": "Reddit", "github_trending": "GitHub",
-    ]
-
     static func sourceName(_ source: String) -> String {
-        names[source] ?? source.replacingOccurrences(of: "_", with: " ").capitalized
+        Sources.all[source]?.name ?? source.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
     /// Up to `limit` names in full; beyond that, "Mira Okonkwo and 4 others".

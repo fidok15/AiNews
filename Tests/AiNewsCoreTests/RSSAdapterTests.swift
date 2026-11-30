@@ -96,6 +96,61 @@ private func items(_ name: String) async throws -> [Item] {
     #expect(items[0].summary?.contains("<") == false)
 }
 
+@Test func parsesVergeAtomFeedWithOffsetDates() async throws {
+    let items = try await items("rss_the_verge.xml")
+    #expect(items.count == 2)
+    #expect(items[0].title == "Amazon launches AI office apps to challenge Microsoft and Google")
+    // The entry's alternate link, not the feed's own links above the entries.
+    #expect(items[0].url == "https://www.theverge.com/tech/1046293/amazon-aws-quick-workspace-apps-docs-sheets-slides")
+    #expect(items[0].publishedAt == utc(2026, 11, 30, 13, 14, 30))
+    #expect(items[0].summary?.hasPrefix("Amazon has introduced a new suite of office apps") == true)
+}
+
+@Test func parsesSimonWillisonAtomFeedWithHTMLSummaries() async throws {
+    let items = try await items("rss_simon_willison.xml")
+    #expect(items.map(\.title) == ["Lenny's Podcast: Coding is solved—now what do we do? - Simon Willison", "sqlite-utils 4.2.2"])
+    #expect(items[1].url == "https://simonwillison.net/2026/Nov/29/sqlite-utils/")
+    #expect(items[1].publishedAt == utc(2026, 11, 29, 22, 28, 22))
+    #expect(items[0].summary?.contains("<") == false)
+    #expect(items[0].summary?.contains("Lenny Rachitsky") == true)
+}
+
+@Test func parsesGoogleResearchSingleLineFeed() async throws {
+    let items = try await items("rss_google_research.xml")
+    #expect(items.count == 3)
+    #expect(items[1].title == "Supercharging transformer residual connections")
+    #expect(items[1].url == "https://research.google/blog/supercharging-transformer-residual-connections/")
+    #expect(items[1].publishedAt == utc(2026, 11, 23, 17, 21, 12))
+    // The feed's description is the post's first category, nothing more.
+    #expect(items[1].summary == "Algorithms & Theory")
+}
+
+@Test func lobstersKeepsTheDiscussionAndNoScoreOrSummary() async throws {
+    let lobsters = RSSAdapter(source: "lobsters", feedURL: URL(string: "https://example.com/feed.xml")!, discussionKey: "lobsters_url")
+    let http = FakeHTTP(HTTPResponse(status: 200, body: try fixture("rss_lobsters.xml")))
+    let items = try await lobsters.fetch(since: .distantPast, http: http, state: nil).items
+    #expect(items.count == 3)
+    let first = try #require(items.first)
+    #expect(first.title == "The Agent Use of Agent Beings: Agent Cybernetics Is the Missing Science of Foundation Agents")
+    // The story's own link, the article it points at.
+    #expect(first.url == "https://arxiv.org/html/2605.10754")
+    #expect(first.extra == ["lobsters_url": "https://lobste.rs/s/4mt9fz/agent_use_agent_beings_agent_cybernetics"])
+    #expect(first.publishedAt == utc(2026, 11, 29, 18, 42, 55))
+    // The feed has no score, and the description is only a link to the comments.
+    #expect(items.allSatisfy { $0.score == nil && $0.summary == nil })
+    #expect(items[2].title == "Matrix Multiplication is Θ(n^2.25)")
+
+    // A plain feed ignores <comments>.
+    #expect(try await adapter.fetch(since: .distantPast, http: http, state: nil).items.allSatisfy(\.extra.isEmpty))
+}
+
+@Test func everyRegisteredFeedHasItsOwnSourceAndOnlyLobstersIsACommunity() {
+    let sources = RSSAdapter.all.map(\.source)
+    #expect(Set(sources).count == sources.count)
+    #expect(RSSAdapter.all.filter { $0.discussionKey != nil }.map(\.source) == ["lobsters"])
+    #expect(Item.communities.isSuperset(of: ["hackernews", "lobsters"]))
+}
+
 // MARK: - Adapter behaviour
 
 @Test func notModifiedReturnsNoItemsAndTheGivenValidators() async throws {
