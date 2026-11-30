@@ -63,33 +63,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if CommandLine.arguments.contains("--inspect") { inspect() }
         }
         Task { announceUpdate() }
+        model.openSettings = { [unowned self] in showSettings() }
+        if Self.bundled { model.checkForAppUpdates = { [unowned self] in checkForUpdates() } }
     }
 
-    /// A right click (or control-click) opens a menu with the version, Check for updates and
-    /// Quit; a left click the popover.
+    /// A right click (or control-click) opens the menu (`menu`); a left click the popover.
     @objc private func clicked() {
         guard Self.wantsMenu(NSApp.currentEvent) else { return toggle() }
         if popover.isShown { popover.performClose(nil) }
-        let menu = NSMenu()
-        // A title without an action is shown disabled: the version, for bug reports.
-        menu.addItem(withTitle: "AiNews \(Constants.version)", action: nil, keyEquivalent: "")
-        // Only a bundle can update itself; after swift build there is nothing to replace.
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            let update = menu.addItem(withTitle: updating ? "Checking for updates…" : "Check for updates",
-                                      action: updating ? nil : #selector(checkForUpdates), keyEquivalent: "")
-            update.target = self
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit AiNews", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         // Set only for this click: a menu left on the item would take the left click too.
-        item.menu = menu
+        item.menu = Self.menu(model, bundled: Self.bundled, now: Date(), target: self)
         item.button?.performClick(nil)
         item.menu = nil
     }
 
+    static let bundled = Bundle.main.bundleURL.pathExtension == "app"
+
+    /// The version, Refresh (the data) with when it last updated, Check for app updates (the
+    /// app itself), Settings, Quit. Built from the model's state on every right click.
+    static func menu(_ model: AppModel, bundled: Bool, now: Date, target: AnyObject?) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        // The version, for bug reports.
+        menu.addItem(withTitle: "AiNews \(Constants.version)", action: nil, keyEquivalent: "").isEnabled = false
+        // The same refresh as the popover's button, its state the same model's.
+        let refresh = menu.addItem(
+            withTitle: model.refreshing ? "Refreshing news, papers and repositories…" : "Refresh news, papers and repositories",
+            action: #selector(refreshData), keyEquivalent: "")
+        refresh.target = target
+        refresh.isEnabled = !model.refreshing
+        refresh.subtitle = model.waitingForOtherRefresh ? "Waiting for another refresh to finish" : model.updatedText(now: now)
+        // Only a bundle can update itself; after swift build there is nothing to replace.
+        if bundled {
+            let update = menu.addItem(
+                withTitle: model.checkingForUpdates ? "Checking for app updates…" : "Check for app updates",
+                action: #selector(checkForUpdates), keyEquivalent: "")
+            update.target = target
+            update.isEnabled = !model.checkingForUpdates
+        }
+        // Command-comma, as in every Mac app; the menu shows it, and it works while the menu is open.
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = target
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit AiNews", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    /// Refreshes without opening the popover. The popover shows a failure at its top; it is
+    /// closed here, so the same text comes as an alert instead of going unseen.
+    @objc private func refreshData() {
+        Task {
+            await model.refresh()
+            guard !popover.isShown, let text = model.errorText else { return }
+            model.errorText = nil
+            alert("AiNews could not refresh", text)
+        }
+    }
+
+    // MARK: - Settings
+
+    private var settings: NSWindow?
+
+    /// One settings window, made on first use and brought forward after. An accessory app
+    /// is not active by itself, so it activates first or the window opens behind others.
+    /// Closing it only hides it (`isReleasedWhenClosed`), and the app keeps running.
+    @objc private func showSettings() {
+        if popover.isShown { popover.performClose(nil) }
+        let window = settings ?? {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().environmentObject(model)))
+            window.title = "AiNews Settings"
+            window.styleMask = [.titled, .closable, .resizable]
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 480, height: 640))
+            window.center()
+            settings = window
+            return window
+        }()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
     // MARK: - Update
 
-    private var updating = false
     /// Set while an update runs. The update quits this app and starts the new one, which
     /// reads the old version from here and says what happened.
     private static let updateFromKey = "updateFrom"
@@ -98,11 +152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// blocking the menu bar, and says the result in an alert. On success the updater quits
     /// this app and starts the new one, which shows "Updated" (`announceUpdate`).
     @objc private func checkForUpdates() {
-        updating = true
+        model.checkingForUpdates = true
         UserDefaults.standard.set(Constants.version, forKey: Self.updateFromKey)
         Task {
             let (status, output) = await Self.runUpdate()
-            updating = false
+            model.checkingForUpdates = false
             UserDefaults.standard.removeObject(forKey: Self.updateFromKey)
             // Still running after a successful update: the newest version was already here.
             let installed = NSDictionary(contentsOf: Bundle.main.bundleURL.appending(path: "Contents/Info.plist"))?[

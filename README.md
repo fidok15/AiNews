@@ -81,7 +81,7 @@ version does not start, the old one is put back, and if even that fails the erro
 the old version was kept. The installer only ever replaces an app that is AiNews: anything
 else named `AiNews.app` in the folder stops it before anything is copied. An app renamed from
 `AiNews.app` is not updated; rename it back first. The same runs
-from Check for updates in the right-click menu of the menu bar icon. An installed version is
+from Check for app updates in the right-click menu of the menu bar icon or in Settings. An installed version is
 never replaced by an older one.
 
 ## Commands
@@ -118,9 +118,16 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
   Labs, Media, Analysis, Community) and each source, then Papers and GitHub, which have one
   source each. Every entry says whether it is on and how the last refresh went. A source
   that is off gets no requests and its items leave the lists; what you pinned stays. The
-  gear menu also has Launch at login (only for the installed app), Refresh and Quit AiNews.
-- A right click on the menu bar icon shows the version, Check for updates (only for the
-  installed app) and Quit AiNews.
+  gear menu also has Launch at login (only for the installed app), Refresh, Settings and
+  Quit AiNews.
+- A right click on the menu bar icon shows the version, Refresh news, papers and
+  repositories (the data, without opening the window; it says when it last updated, and
+  says so when a refresh is already running or when no source answered), Check for app
+  updates (the app itself, only for the installed app), Settings (Command-comma) and Quit
+  AiNews.
+- Settings is a window with the same switches as the gear menu and the topic menu, Launch at
+  login, the version, Check for app updates and where the database is, with a button that
+  shows it in Finder. A change there shows in the popover at once, and the other way round.
 - The dot next to the name is green when every source answered the last refresh, orange
   when some did not, and grey before the first one. The footer says when the last refresh
   was and how many sources failed; the count opens the list of them.
@@ -175,7 +182,7 @@ swift run AiNewsBar --demo       # the app on invented data, the real database u
 `scripts/release.sh` builds the app bundle (`dist/AiNews.app`) and the release archive. To
 install that build: `dist/AiNews.app/Contents/MacOS/ainews install`.
 
-`swift run` has no app bundle, so Launch at login and Check for updates are hidden there.
+`swift run` has no app bundle, so Launch at login and Check for app updates are hidden there.
 
 ### Screenshots
 
