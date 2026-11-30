@@ -256,6 +256,9 @@ struct Entry: Identifiable {
     var others: [Item] = []
     var rank: Int?
     var id: String { item.id }
+    /// The summary is what unfolds, with the other sources of a story. A repository's
+    /// description is always shown, so it only gets longer. The chevron and space share it.
+    var unfolds: Bool { item.summary?.isEmpty == false || !others.isEmpty }
 }
 
 /// One line of the list: a row, or the header of a section of Saved.
@@ -512,13 +515,18 @@ struct PinButton: View {
 struct Row: View {
     let entry: Entry
     let last: Bool
-    /// How many rows were made: the test that keeps the list lazy counts them.
-    static var made = 0
+    #if DEBUG
+    /// The rows that were made, by id: the test that keeps the list lazy reads them. Not in
+    /// a release build.
+    static var made: Set<String> = []
+    #endif
 
     init(entry: Entry, last: Bool) {
         self.entry = entry
         self.last = last
-        Self.made += 1
+        #if DEBUG
+        Self.made.insert(entry.id)
+        #endif
     }
     @EnvironmentObject private var model: AppModel
     @Stored private var hover = false
@@ -526,9 +534,6 @@ struct Row: View {
     @Environment(\.accessibilityReduceMotion) private var calm
 
     private var item: Item { entry.item }
-    /// The summary is what unfolds, with the other sources of a story. A repository's
-    /// description is always shown, so it only gets longer.
-    private var unfolds: Bool { item.summary?.isEmpty == false || !entry.others.isEmpty }
 
     var body: some View {
         let open = model.expanded.contains(item.id)
@@ -544,15 +549,13 @@ struct Row: View {
                 }
                 meta.font(Face.meta).foregroundStyle(.secondary).lineLimit(1)
                 if item.kind == .paper, !item.topics.isEmpty { topics }
-                if !item.isCommunity, let carrier = ([item] + entry.others).first(where: { $0.discussionURL != nil }) {
-                    DiscussionLine(item: carrier)
-                }
+                ForEach(model.discussions(entry), id: \.url) { DiscussionLine(discussion: $0) }
                 if open { unfolded.transition(.opacity) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
                 PinButton(item: item)
-                if unfolds, item.kind != .repo {
+                if entry.unfolds, item.kind != .repo {
                     Button { model.toggleExpanded(item.id) } label: {
                         // The chevron turns over; under Reduce Motion the symbol is swapped instead.
                         Image(systemName: open && calm ? "chevron.up" : "chevron.down")
@@ -635,7 +638,7 @@ struct Row: View {
                 }
                 if item.isCommunity, let discussion = item.discussion {
                     dot
-                    Button { model.openDiscussion(item) } label: {
+                    Button { model.openDiscussion(discussion) } label: {
                         HStack(spacing: 5) {
                             if let points = discussion.points {
                                 HStack(spacing: 3) { Count(value: points); Text(discussion.pointsWord) }
@@ -652,19 +655,32 @@ struct Row: View {
                     .help("Open the discussion")
                 }
             case .paper:
-                Chip(tint: Tint.source("huggingface")) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrowtriangle.up.fill").imageScale(.small)
-                        Count(value: item.score ?? 0).font(Face.number)
+                // The upvotes open the paper's Hugging Face page, the stars its code.
+                Button { AppModel.openWeb(item.extra["hf_url"]) } label: {
+                    Chip(tint: Tint.source("huggingface")) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrowtriangle.up.fill").imageScale(.small)
+                            Count(value: item.score ?? 0).font(Face.number)
+                        }
                     }
                 }
+                .buttonStyle(Press())
+                .disabled(item.extra["hf_url"] == nil)
+                .help("Open on Hugging Face")
                 .accessibilityLabel("\(item.score ?? 0) upvotes")
+                .accessibilityHint("Opens the paper on Hugging Face")
                 if let authors = Fmt.authors(item, limit: 2) { Text(authors).layoutPriority(-1) }
                 dot
                 Text(age).fixedSize()
                 if let stars = Int(item.extra["github_stars"] ?? "") {
                     dot
-                    stat("star.fill", stars, label: "stars on GitHub")
+                    Button { AppModel.openWeb(item.extra["github_url"]) } label: {
+                        stat("star.fill", stars, label: "stars on GitHub")
+                    }
+                    .buttonStyle(Press())
+                    .disabled(item.extra["github_url"] == nil)
+                    .help("Open the code on GitHub")
+                    .accessibilityHint("Opens the code on GitHub")
                 }
             case .repo:
                 if let language = item.extra["language"] {
@@ -753,12 +769,11 @@ struct Row: View {
 /// community's triangle, the points and comments when it has them, and an arrow. It opens
 /// the discussion.
 struct DiscussionLine: View {
-    let item: Item
+    let discussion: Discussion?
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let discussion = item.discussion
-        Button { model.openDiscussion(item) } label: {
+        Button { model.openDiscussion(discussion) } label: {
             HStack(spacing: 5) {
                 Connector().stroke(.tertiary, lineWidth: 1).frame(width: 9, height: 9).offset(y: -3)
                 Image(systemName: "arrowtriangle.up.fill").imageScale(.small)

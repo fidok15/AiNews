@@ -25,11 +25,13 @@ by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from
 
 - **News**: the 20 top stories of the day, week or month. A story is one article and every
   source that carries it, ranked by how many sources carry it, then by community points. A
-  story discussed on Hacker News or Lobsters has a line that opens the discussion.
+  story discussed on Hacker News or Lobsters has a line for each discussion, also when the
+  story is led by another community's post; a community you turn off shows none.
 - **Papers**: the 30 most upvoted papers on Hugging Face Daily Papers in the period. Each
   paper has up to three topic labels (Audio, Robotics, Agents, LLM and 14 more). The topic
   menu above the list shows only papers with the labels you tick; clicking a label on a row
-  shows only that label.
+  shows only that label. The upvotes open the paper on Hugging Face, the GitHub stars its
+  code.
 - **GitHub**: the 10 repositories on GitHub's trending pages that gained the most stars in
   the period, with their language and total stars. All of GitHub, not only AI.
 - **Saved**: what you pinned, in three sections, News, Papers and GitHub, most recently
@@ -94,9 +96,11 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
 ## In the app
 
 - Keyboard: the arrows move through the list and between tabs, return opens a link, P pins,
-  space unfolds a row (a paper's abstract, a story's summary and its other sources), D, W
-  and M pick the period, on Saved 1, 2, 3 and 4 pick All, News, Papers and GitHub, R
-  refreshes, escape folds rows back, then clears the topic filter, then closes.
+  space unfolds a row that has more to show (a paper's abstract, a story's summary and its
+  other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick All, News, Papers
+  and GitHub, R refreshes, escape folds rows back, then clears the topic filter, then
+  closes. When a switch has the keyboard focus (after Tab), space presses the switch
+  instead; the other keys still work.
 - The gear menu turns sources on and off: News as a whole, each of its groups (Companies,
   Labs, Media, Analysis, Community) and each source, then Papers and GitHub, which have one
   source each. Every entry says whether it is on and how the last refresh went. A source

@@ -349,6 +349,12 @@ public actor Store {
         Set(try run("SELECT topic FROM shown_topics", []) { Self.text($0, 0).flatMap(Topic.init(rawValue:)) }.compactMap { $0 })
     }
 
+    /// Ticks or unticks one label: an insert or a delete, so two toggles never overwrite
+    /// each other the way two whole sets written from stale copies would.
+    public func setTopic(_ topic: Topic, shown: Bool) throws {
+        try run(shown ? "INSERT OR IGNORE INTO shown_topics VALUES (?)" : "DELETE FROM shown_topics WHERE topic = ?", [topic.rawValue])
+    }
+
     public func setShownTopics(_ topics: Set<Topic>) throws {
         try run("BEGIN")
         do {
