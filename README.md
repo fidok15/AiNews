@@ -54,7 +54,8 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
 
 In the app: arrows move through the list and between tabs, return opens a link, P pins,
 space unfolds a row, D, W and M pick the period, R refreshes, escape steps back. The gear
-menu turns sources on and off and has Launch at login.
+menu turns sources on and off and has Launch at login. A right click on the menu bar icon
+shows the version and has Check for updates (the same as `ainews update`) and Quit AiNews.
 
 ## Sources
 
@@ -106,7 +107,7 @@ swift run AiNewsBar --demo       # the app on invented data, the real database u
 `scripts/release.sh` builds the app bundle (`dist/AiNews.app`) and the release archive. To
 install that build: `dist/AiNews.app/Contents/MacOS/ainews install`.
 
-`swift run` has no app bundle, so Launch at login is hidden there.
+`swift run` has no app bundle, so Launch at login and Check for updates are hidden there.
 
 ## Uninstall
 

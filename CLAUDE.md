@@ -381,6 +381,12 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
 - `ainews update` refuses when a Homebrew `Caskroom/ainews` exists (it says
   `brew upgrade --cask ainews`), else runs the bundle's own `install.sh` with
   `AINEWS_APPS` set to the folder the bundle is in.
+- Check for updates, in the menu bar icon's right-click menu (bundle only), runs the
+  bundle's `ainews update` off the main thread, its output in a temporary file (not a pipe:
+  the updater outlives the app it restarts). The result is an alert: already the newest
+  version, or the last line of the output (the installer's error, the Homebrew advice). On
+  success the updater quits the app and starts the new one, which says "Updated to X" from
+  the old version it finds in `UserDefaults` (`updateFrom`).
 - Launch at login: `SMAppService.mainApp`, one toggle in the gear menu, shown
   only when the app runs from a bundle.
 - Homebrew: `homebrew/Casks/ainews.rb` is a template; `scripts/release.sh`
@@ -412,8 +418,10 @@ How it runs without Xcode: a SwiftPM executable (wrapped in `AiNews.app` for
 a release, see "Release and install") whose app delegate owns an
 `NSStatusItem` and an `NSPopover` that hosts `RootView`. The delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
-no Info.plist, no Dock icon; the bundle's Info.plist says `LSUIElement` too). Quit is in the gear's menu and in the menu a right click
-(or control-click) on the menu bar icon opens, under the version; a left click opens the popover. It is `NSPopover`
+no Info.plist, no Dock icon; the bundle's Info.plist says `LSUIElement` too). A left click
+opens the popover. A right click (or control-click) on the menu bar icon opens a menu: the
+version as a disabled line, Check for updates (bundle only), a separator, Quit AiNews. Quit is
+also in the gear's menu. It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
 (`--inspect`).

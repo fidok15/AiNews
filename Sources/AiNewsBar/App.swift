@@ -108,8 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             } else if status == 0 {
                 alert("AiNews was updated to \(installed)", "Quit AiNews and start it again to use the new version.")
             } else {
-                alert("AiNews could not update", (output.isEmpty ? "The updater stopped with code \(status)." : output)
-                    + "\n\nTry again later, or run ainews update in Terminal to see every step.")
+                // The last line is the error, and it says what to do (the earlier lines are progress).
+                let error = output.split(separator: "\n").last.map(String.init)
+                alert("AiNews could not update",
+                      error ?? "The updater stopped with code \(status). Run ainews update in Terminal to see why.")
             }
         }
     }
