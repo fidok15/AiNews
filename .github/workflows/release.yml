@@ -13,6 +13,7 @@ permissions:
 jobs:
   release:
     runs-on: xcode-27
+    timeout-minutes: 60
     permissions:
       contents: write # create the release and upload its assets
     steps:
