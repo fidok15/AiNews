@@ -1,4 +1,4 @@
-# <img src="docs/icon.png" width="64" height="64" alt=""> AiNews
+# <img src="docs/icon.png" width="64" height="64" align="absmiddle" alt=""> AiNews
 
 AiNews is a macOS menu bar app that shows what matters in AI right now: the most upvoted
 papers, posts from the big AI companies and research labs, AI coverage from the tech press,
@@ -128,7 +128,9 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
 - Settings is a window with the same switches as the gear menu and the topic menu, Launch at
   login, the version, Check for app updates and where the database is, with a button that
   shows it in Finder. It also sets how often the app refreshes by itself and whether opening
-  the popover refreshes; `ainews refresh` always refreshes. A change there shows in the popover at once, and the other way round.
+  the popover refreshes; `ainews refresh` always refreshes. Appearance sets the theme (System, Light or Dark),
+  the popover background (Regular Liquid Glass, or Solid, which Reduce Transparency always
+  forces) and the accent colour of the selected period, pinned pins and the keyboard outline. A change there shows in the popover at once, and the other way round.
 - The dot next to the name is green when every source answered the last refresh, orange
   when some did not, and grey before the first one. The footer says when the last refresh
   was and how many sources failed; the count opens the list of them.
@@ -197,7 +199,8 @@ state and removes the temporary database. The pictures hold only the app's own w
 nothing else on your screen can be in them. It takes them only when the terminal already
 has the Screen Recording permission, and never asks for it. Without the permission, or with
 no folder given, it leaves the staged popover on screen for pictures taken by hand
-(Control-C in the terminal ends it and removes the temporary database).
+(Control-C in the terminal ends it and removes the temporary database). `--theme light|dark`, `--glass regular|solid|all`
+and `--accent <colour>` stage another look; `--glass all` takes News in each background.
 
 ## Uninstall
 

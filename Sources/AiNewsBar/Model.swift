@@ -121,8 +121,48 @@ final class AppModel: ObservableObject {
             do { try await store.upsert(DemoData.items(now: Date())) } catch { report(error) }
         }
         do { refreshSettings = try await store.refreshSettings() } catch { report(error) }
+        do { appearance = try await store.appearance() } catch { report(error) }
         await reload(animated: false)
         scheduleBackground()
+    }
+
+    // MARK: Appearance
+
+    /// The appearance as stored (`Store.appearance`). The theme is the whole app's
+    /// (`NSApp.appearance`: popover, Settings, menus, alerts), set here so it follows at
+    /// once; the glass and the accent are read by the popover's views.
+    @Published private(set) var appearance = Appearance.defaults {
+        didSet { NSApp?.appearance = appearance.scheme.nsAppearance }
+    }
+
+    /// Shows `new` at once and stores it. Two quick changes each start from the one before,
+    /// so neither undoes the other. When the store refuses, the stored look comes back.
+    func setAppearance(_ new: Appearance) async {
+        guard let store else { return }
+        appearance = new
+        do {
+            try await store.setAppearance(new)
+        } catch {
+            errorText = "Could not save the appearance (\(error)). Try again."
+            if let stored = try? await store.appearance() { appearance = stored }
+        }
+    }
+
+    /// A binding to one appearance setting, for the settings window.
+    func appearanceSetting<Value>(_ key: WritableKeyPath<Appearance, Value>) -> Binding<Value> {
+        Binding(get: { [self] in appearance[keyPath: key] },
+                set: { [self] value in
+                    var new = appearance
+                    new[keyPath: key] = value
+                    appearance = new
+                    Task { await setAppearance(new) }
+                })
+    }
+
+    /// The glass setting for Settings: Solid and fixed while Reduce Transparency is on,
+    /// which the system enforces whatever is stored; the stored choice stays for later.
+    func glassSetting(reduceTransparency: Bool) -> Binding<Appearance.Glass> {
+        reduceTransparency ? .constant(.solid) : appearanceSetting(\.glass)
     }
 
     // MARK: Refresh settings

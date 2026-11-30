@@ -90,3 +90,27 @@ public struct RefreshSettings: Sendable, Equatable {
     /// The age that makes opening the popover refresh, nil when opening does not.
     public var openRefreshAge: TimeInterval? { onOpen ? openAge : nil }
 }
+
+/// How the app looks, as the user set it in Settings (`Store.appearance`). The defaults
+/// are today's look: the system's theme, the popover's own glass, the system accent.
+/// Each value is stored as its integer raw value in `settings`.
+public struct Appearance: Sendable, Equatable {
+    public enum Scheme: Int, Sendable, CaseIterable { case system, light, dark }
+    /// The popover's ground. The popover's Liquid Glass has no public style or tint
+    /// (NSPopover offers only `appearance`), so there is no Clear: only the system's glass
+    /// or an opaque system ground.
+    public enum Glass: Int, Sendable, CaseIterable { case regular, solid }
+    public enum Accent: Int, Sendable, CaseIterable { case system, blue, purple, pink, orange, green, graphite }
+
+    public var scheme: Scheme
+    public var glass: Glass
+    public var accent: Accent
+
+    public static let defaults = Appearance(scheme: .system, glass: .regular, accent: .system)
+
+    public init(scheme: Scheme, glass: Glass, accent: Accent) {
+        self.scheme = scheme
+        self.glass = glass
+        self.accent = accent
+    }
+}

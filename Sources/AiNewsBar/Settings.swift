@@ -9,6 +9,7 @@ import SwiftUI
 /// its look is the system's.
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Form {
@@ -34,6 +35,25 @@ struct SettingsView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                         }
                     }
+                }
+            }
+            Section("Appearance") {
+                Picker("Theme", selection: model.appearanceSetting(\.scheme)) {
+                    ForEach(Appearance.Scheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                // Reduce Transparency is the system's and wins: the popover is solid then,
+                // whatever is picked here.
+                Picker(selection: model.glassSetting(reduceTransparency: reduceTransparency)) {
+                    ForEach(Appearance.Glass.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Popover background")
+                    Text(reduceTransparency
+                        ? "Solid while Reduce Transparency is on in System Settings, Accessibility, Display."
+                        : "Regular is the system's Liquid Glass. Solid is an opaque ground, as with Reduce Transparency.")
+                }
+                .disabled(reduceTransparency)
+                Picker("Accent colour", selection: model.appearanceSetting(\.accent)) {
+                    ForEach(Appearance.Accent.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
             Section("Refresh") {

@@ -223,6 +223,11 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   its default, which is the constant in `Constants`. It came after the first release as a
   new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
   The CLI does not read it: `ainews refresh` always refreshes.
+  The same table holds the appearance (`Store.appearance`, `Store.setAppearance`,
+  `Appearance` in `Constants.swift`), each the raw value of its enum: `theme` (0 system,
+  1 light, 2 dark), `glass` (0 regular, 1 solid), `accent` (0 system, then blue, purple,
+  pink, orange, green, graphite). Missing, unknown or not a whole number reads as the
+  default (system, regular, system), which is the look from before the setting existed.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -562,6 +567,7 @@ swift run AiNewsBar --demo             # a temporary database seeded with invent
 swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit (1 when no popover is on screen)
 swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
 swift run AiNewsBar --stage [<dir>]    # the real popover over a painted backdrop on a fresh refresh; with <dir>, photograph it (docs/screenshots)
+  [--theme light|dark] [--glass regular|solid|all] [--accent blue|...]   # the look to stage; --glass all: News in each glass
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
 
@@ -589,7 +595,8 @@ that live only here (`AppModel.refreshSetting`): General (Launch at login and
 Check for app updates, bundle only; the version; the database path with Show in Finder),
 Refresh (Background refresh, a `Picker`, with why 30 minutes is the shortest under it;
 Refresh when the popover opens, a toggle, and while on, the age, a `Picker`),
-Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
+Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
+"Appearance" below), Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
@@ -731,9 +738,37 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
 
+### Appearance
+
+Settings has Theme, Popover background and Accent colour (`Appearance`, stored in
+`settings`). Each change shows at once, popover open or not, with no restart.
+
+- Theme: System (default), Light, Dark. It sets `NSApp.appearance` (nil, `aqua`,
+  `darkAqua`; `Appearance.Scheme.nsAppearance`), which the popover, Settings, the
+  right-click menu and alerts all inherit. System follows macOS live.
+- Popover background: Regular (default, the popover's own Liquid Glass, nothing painted)
+  or Solid (`windowBackgroundColor` painted behind the root view, the opaque ground Reduce
+  Transparency gives; the user's explicit exception to rule 2). There is no Clear: the
+  macOS 27 SDK gives `NSPopover` only `appearance`, no material, glass style or tint, and
+  the popover's glass view (`NSGlassView` in `NSPopoverFrame`) is private. `Glass.clear`
+  and `NSGlassEffectView.Style.clear` exist, but only for glass of our own: inside the
+  popover that is glass on glass (rule 3) over the popover's regular glass, so not
+  clearer. A tint strength has the same gap. Reduce Transparency wins: Settings shows
+  Solid, disabled, and says why (`AppModel.glassSetting(reduceTransparency:)`); the stored
+  choice is kept.
+- Accent colour: System (default) or blue, purple, pink, orange, green, graphite. It is
+  `.tint` on the root view, so it fills the selected segment of the period (and Saved's)
+  switch, and colours a pinned pin and the keyboard outline (`Accent.focus`). The glass
+  buttons reset it (`.tint(nil)`, rule 10). The tab picker's selection takes no tint;
+  that is the system's. With an accent the system letters the selected segment white in
+  light and black in dark, so each accent has a darker light and a lighter dark value
+  (`Accent.hex`), and `everyAccentKeepsTheSelectedLabelReadable` holds that label at 4.5:1
+  over the measured glass and both solid grounds, the fill composited at 0.85 (measured
+  in `--stage`). System leaves the system's neutral selection, the system's to keep.
+
 Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
 green and orange, a pinned pin is the system accent, the keyboard outline is
-the system focus colour (rules 10, 11). The only colours made here are the
+the system focus colour (rules 10, 11), unless an accent is picked (Appearance). The only colours made here are the accents and the
 chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
 near-black with its tint at 30% in dark) and is lettered in the tint pulled
 towards the ink, so what the glass shows behind it does not decide whether it
