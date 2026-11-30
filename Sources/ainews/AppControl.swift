@@ -65,17 +65,19 @@ enum AppControl {
 
     /// Starts the app detached from the terminal: through Launch Services for a bundle, in a
     /// session of its own for a bare executable, so closing the terminal does not end it.
-    static func launch(bundle: URL?) async throws {
+    @discardableResult
+    static func launch(bundle: URL?, arguments: [String] = []) async throws -> pid_t {
         if let bundle {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
+            configuration.arguments = arguments
             if let db = environment["AINEWS_DB"] { configuration.environment = ["AINEWS_DB": db] }
             do {
-                _ = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
+                return try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
+                    .processIdentifier
             } catch {
                 throw Failure("Could not start \(bundle.path): \(error.localizedDescription)")
             }
-            return
         }
         let path = appExecutable.path
         guard FileManager.default.isExecutableFile(atPath: path) else {
@@ -98,6 +100,16 @@ enum AppControl {
         guard result == 0 else {
             throw Failure("Could not start \(path): \(String(cString: strerror(result))).")
         }
+        return pid
+    }
+
+    /// Starts the app and checks it is still running a few seconds later, so an app that
+    /// crashes at launch counts as not started.
+    static func launchAndWait(bundle: URL) async throws {
+        let pid = try await launch(bundle: bundle)
+        try await Task.sleep(for: .seconds(3))
+        // Launch Services gives -1 for an app that already quit; kill(-1, 0) would ask about every process.
+        guard pid > 0, kill(pid, 0) == 0 else { throw Failure("it quit right after starting") }
     }
 
     /// Asks running copies (all of them by default) to quit and waits for them. Returns
@@ -151,6 +163,9 @@ enum AppControl {
             print("AiNews \(Constants.version) is installed at \(target.path).")
         } else if installed == Constants.version {
             print("AiNews \(Constants.version) is already installed at \(target.path). Nothing to update.")
+        } else if let installed, installed.compare(Constants.version, options: .numeric) == .orderedDescending {
+            // Never a downgrade: the newest release can be older than a local build.
+            print("AiNews \(installed) at \(target.path) is newer than \(Constants.version). Nothing to update.")
         } else {
             // Only the copy being replaced restarts, not one installed somewhere else.
             let replaced = running(app: target)
@@ -171,8 +186,19 @@ enum AppControl {
                 ?? "Installed AiNews \(Constants.version) at \(target.path).")
             if !replaced.isEmpty {
                 try await quit(replaced)
-                try await launch(bundle: target)
-                print("Restarted AiNews.")
+                do {
+                    try await launchAndWait(bundle: target)
+                    print("Restarted AiNews.")
+                } catch {
+                    // The new app did not start, and the user would be left with none. `staged`
+                    // still holds the old app: swap it back and start it with the reason.
+                    guard let installed, renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                        throw error
+                    }
+                    let reason = "AiNews \(Constants.version) did not start (\(error)). AiNews \(installed) was put back."
+                    try await launch(bundle: target, arguments: ["--update-failed", reason])
+                    throw Failure(reason)
+                }
             }
         }
 

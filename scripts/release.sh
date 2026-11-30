@@ -32,6 +32,10 @@ rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/AiNewsBar" "$bin/ainews" "$app/Contents/MacOS/"
 cp scripts/install.sh "$app/Contents/Resources/"
+# The icon is drawn from the brain SF Symbol at build time; nothing is downloaded.
+swift scripts/icon.swift dist/AppIcon.iconset
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" dist/AppIcon.iconset
+rm -rf dist/AppIcon.iconset
 
 # LSUIElement: a menu bar app, no Dock icon. The code sets the same policy for swift run.
 cat > "$app/Contents/Info.plist" <<EOF
@@ -41,6 +45,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleExecutable</key><string>AiNewsBar</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>$bundle_id</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>AiNews</string>

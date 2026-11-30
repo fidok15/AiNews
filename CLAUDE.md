@@ -355,7 +355,10 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
 - Layout. `AiNews.app/Contents/MacOS/` holds `AiNewsBar` (the bundle's
   executable) and `ainews`; `Contents/Resources/install.sh` is a copy of
   `scripts/install.sh`. `Info.plist` (written by `scripts/release.sh`):
-  `io.github.fidok15.AiNews`, `LSUIElement`, `LSMinimumSystemVersion` 27.0.
+  `io.github.fidok15.AiNews`, `LSUIElement`, `LSMinimumSystemVersion` 27.0,
+  `CFBundleIconFile` `AppIcon`. `Contents/Resources/AppIcon.icns` is drawn at build
+  time by `scripts/icon.swift` (the `brain` symbol, white, on a blue rounded square)
+  and packed with `iconutil`; nothing is downloaded.
   `~/.local/bin/ainews` is a symlink to the `ainews` in the bundle; `ainews`
   resolves its own path and is "bundled" when it sits in
   `<x>.app/Contents/MacOS`. arm64 only: macOS 27 does not run on Intel.
@@ -370,11 +373,19 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
   `github.com/fidok15/AiNews/releases/latest/download/` (HTTPS only, also
   after redirects), checks the SHA-256, unpacks with `ditto`, and only then
   runs the downloaded `ainews install`. `AINEWS_RELEASES` may replace the
-  base with a `file://` URL, for tests; any other value is refused.
+  base with a `file://` URL, for tests; any other value is refused. A failed
+  download says which case it is: a `404` (no release published yet, or one
+  without the file; a missing `file://` file is the same) says there is
+  nothing to install and exits 3, which is not an error; no answer at all
+  says to check the connection; any other status names it.
 - `ainews install` copies its bundle to `~/Applications` (or `AINEWS_APPS`),
   staged in the same folder and swapped in with `renamex_np(RENAME_SWAP)`, so
-  the app is never half-replaced; the same version is left as it is. A copy
-  of the replaced app that was running is quit and started again. It links
+  the app is never half-replaced; the same version is left as it is, and an
+  installed version newer than this one is never downgraded (versions compare
+  numerically). A copy of the replaced app that was running is quit and started
+  again. When the new app does not start, or quits within 3 seconds, the old app
+  (still in the staging folder) is swapped back and started with
+  `--update-failed <reason>`, which it shows in an alert. It links
   `~/.local/bin/ainews` and says what to add to PATH when that is missing. A
   file at the link's place that is not an AiNews link stops the install
   before anything is copied.
@@ -384,7 +395,8 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
 - Check for updates, in the menu bar icon's right-click menu (bundle only), runs the
   bundle's `ainews update` off the main thread, its output in a temporary file (not a pipe:
   the updater outlives the app it restarts). The result is an alert: already the newest
-  version, or the last line of the output (the installer's error, the Homebrew advice). On
+  version, "No update available" (exit 3, no release published), or the last line of the
+  output (the installer's error, the Homebrew advice). On
   success the updater quits the app and starts the new one, which says "Updated to X" from
   the old version it finds in `UserDefaults` (`updateFrom`).
 - Launch at login: `SMAppService.mainApp`, one toggle in the gear menu, shown
@@ -398,7 +410,9 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
   `scripts/release.sh --publish` does the same from this machine with `gh`.
 - Test install and update only against a `file://` fixture with `HOME`
   pointed into a `mktemp -d` directory, never the real `~/Applications`,
-  `PATH` or login items.
+  `PATH` or login items. While the installed AiNews runs, Launch Services hands
+  back that app for a test bundle with the same identifier, so test bundles that
+  must run get another `CFBundleIdentifier` (re-sign after the change).
 
 ## UI design
 
