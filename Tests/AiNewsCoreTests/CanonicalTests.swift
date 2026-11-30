@@ -74,3 +74,25 @@ private func news(_ url: String) -> Item {
     #expect(stored.map(\.url) == ["https://openai.com/index/post"])
     #expect(stored.map(\.id) == [Item.makeID(canonicalKey: "https://openai.com/index/post")])
 }
+
+@Test func onlyWebURLsCount() {
+    for good in ["https://openai.com/index/post", "HTTP://example.com", "HttpS://Example.com/a?b=1"] {
+        #expect(Canonical.isWebURL(good), "\(good)")
+    }
+    for bad in ["file:///etc/passwd", "smb://server/share", "ssh://host", "x-myapp://run?cmd=1",
+                "javascript:alert(1)", "https://", "https:/path", "/relative", "", " https://example.com"] {
+        #expect(!Canonical.isWebURL(bad), "\(bad)")
+    }
+}
+
+@Test func itemsDropNonWebURLsAndLinks() {
+    var paper = Item(
+        id: Item.makeID(canonicalKey: "2611.00001"), kind: .paper, source: "hf_papers", title: "P",
+        url: "https://arxiv.org/abs/2611.00001", publishedAt: Date(), fetchedAt: Date()
+    )
+    paper.extra = ["hf_url": "https://huggingface.co/papers/2611.00001", "github_url": "file:///Users/x", "arxiv_id": "2611.00001"]
+    let bad = news("file:///Applications/Calculator.app")
+    let stored = Canonical.items([paper, bad])
+    #expect(stored.map(\.url) == [paper.url])
+    #expect(stored.first?.extra == ["hf_url": "https://huggingface.co/papers/2611.00001", "arxiv_id": "2611.00001"])
+}

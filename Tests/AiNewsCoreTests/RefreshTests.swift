@@ -190,3 +190,21 @@ private actor Recorder: HTTPClient {
         #expect(hosts == ["huggingface.co", "export.arxiv.org"], "\(hosts)")
     }
 }
+
+@Test func refreshNeverStoresANonWebURL() async throws {
+    try await withStore { store in
+        let adapter = FakeAdapter(source: "openai") { _, _ in
+            var story = news("Story", url: "https://example.com/story", source: "openai")
+            story.extra["hn_url"] = "x-myapp://run"
+            return FetchResult(items: [
+                news("Local file", url: "file:///Applications/Calculator.app", source: "openai"),
+                news("Share", url: "smb://server/share", source: "openai"),
+                story,
+            ], etag: nil, lastModified: nil)
+        }
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        let stored = try await store.items(since: .distantPast)
+        #expect(stored.map(\.url) == ["https://example.com/story"])
+        #expect(stored.first?.extra["hn_url"] == nil)
+    }
+}

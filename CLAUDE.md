@@ -303,6 +303,11 @@ shown to miss real duplicates.
 
 ## Conventions
 
+- Every URL from a source is remote text. `Canonical.items`, which every fetch
+  passes through in the refresh, drops an item whose url is not http or https
+  with a host, and drops `hn_url`, `hf_url` or `github_url` when it is not one.
+  The app opens links only through `AppModel.openWeb`, which checks the same
+  rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown.
 - Keep it small: no abstraction with one implementation beyond the two
   protocols above, no config for values that never change.
 - Parsers get a test with a real captured fixture under
