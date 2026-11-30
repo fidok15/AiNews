@@ -115,6 +115,23 @@ private func items(_ name: String) async throws -> [Item] {
     #expect(items[0].summary?.contains("Lenny Rachitsky") == true)
 }
 
+@Test func anEntryCitesTheFirstLinkToAnotherSite() async throws {
+    // The Atom summary is escaped HTML. The release note's first outside link is its
+    // subject; the podcast write-up links to more than ten places, so it cites none.
+    let items = try await items("rss_simon_willison.xml")
+    #expect(items.map { $0.extra["cites"] } == [nil, "https://github.com/simonw/sqlite-utils/releases/tag/4.2.2"])
+    let own = "https://www.example.com/post"
+    #expect(RSSAdapter.cited([], by: own) == nil)
+    #expect(RSSAdapter.cited(["/relative", "mailto:a@b.c", "https://example.com/older", "HTTPS://Other.org/a/?utm_source=x#top"], by: own)
+        == "https://other.org/a")
+    // A digest links to many things and is about none.
+    let many = (1...11).map { "https://site\($0).org/" }
+    #expect(RSSAdapter.cited(Array(many.prefix(10)), by: own) == "https://site1.org")
+    #expect(RSSAdapter.cited(many, by: own) == nil)
+    // The same link twice counts once.
+    #expect(RSSAdapter.cited(Array(many.prefix(10)) + ["https://site1.org"], by: own) == "https://site1.org")
+}
+
 @Test func parsesGoogleResearchSingleLineFeed() async throws {
     let items = try await items("rss_google_research.xml")
     #expect(items.count == 3)
@@ -141,7 +158,9 @@ private func items(_ name: String) async throws -> [Item] {
     #expect(items[2].title == "Matrix Multiplication is Θ(n^2.25)")
 
     // A plain feed ignores <comments>.
-    #expect(try await adapter.fetch(since: .distantPast, http: http, state: nil).items.allSatisfy(\.extra.isEmpty))
+    #expect(try await adapter.fetch(since: .distantPast, http: http, state: nil).items.allSatisfy { $0.extra["lobsters_url"] == nil })
+    // A community's entry cites nothing: its description is only the discussion link.
+    #expect(items.allSatisfy { $0.extra["cites"] == nil })
 }
 
 @Test func everyRegisteredFeedHasItsOwnSourceAndOnlyLobstersIsACommunity() {

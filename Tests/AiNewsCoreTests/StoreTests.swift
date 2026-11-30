@@ -235,6 +235,30 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     }
 }
 
+/// The story's row is the cluster's lead, the original, even when a commentator who is not
+/// a community wrote about it later (a Simon Willison link post about a Hacker News story).
+@Test func newsIsLedByTheClustersLead() async throws {
+    try await withStore { store in
+        func post(_ key: String, _ source: String, hours: Double, extra: [String: String] = [:]) -> Item {
+            Item(
+                id: Item.makeID(canonicalKey: key), kind: .news, source: source, title: "GLM-5.4 \(key)",
+                url: "https://example.com/\(key)", publishedAt: now.addingTimeInterval(-hours * 3600), extra: extra, fetchedAt: now
+            )
+        }
+        let original = post("glm", "hackernews", hours: 30)
+        let commentary = post("simon", "simon_willison", hours: 2, extra: ["cites": original.url])
+        try await store.upsert([original, commentary])
+        let clusters = Dedupe.cluster([original, commentary])
+        for (id, cluster) in clusters { try await store.setClusterID(cluster, id: id) }
+        #expect(clusters[commentary.id] == original.id)
+        let weekly = try await store.news(period: .weekly, now: now)
+        #expect(weekly.map(\.item.id) == [original.id])
+        #expect(weekly[0].others.map(\.id) == [commentary.id])
+        // When the lead is older than the period, the period's publisher row leads there.
+        #expect(try await store.news(period: .daily, now: now.addingTimeInterval(day)).map(\.item.id) == [commentary.id])
+    }
+}
+
 @Test func setSavedReportsMissingID() async throws {
     try await withStore { store in
         let found = try await store.setSaved(true, id: "missing")
