@@ -13,9 +13,9 @@ let help = """
       refresh                 fetch every source that is on now
       list news [period]      the top AI stories
       list papers [period] [label]
-                              the 10 most upvoted papers, optionally on one label
-      list repos [period]     the 10 repositories that gained the most stars
-      list saved              everything you pinned
+                              the \(Constants.paperListLimit) most upvoted papers, optionally on one label
+      list repos [period]     the \(Constants.repoListLimit) repositories that gained the most stars
+      list saved              everything you pinned, by kind
       save <id>               pin an item (ids are in the lists)
       unsave <id>             unpin an item
       update                  install the newest release
@@ -129,7 +129,17 @@ do {
             try await show(store.repos(period: period), store: store, period: period)
         }
     case ("list", "saved"?, 2):
-        try await show(store.saved(), store: store)
+        // In the app's sections: News, Papers, GitHub, each most recently saved first.
+        let saved = try await store.saved()
+        if saved.isEmpty { print("nothing here") }
+        var first = true
+        for (kind, name) in [(Kind.news, "News"), (.paper, "Papers"), (.repo, "GitHub")] {
+            let items = saved.filter { $0.kind == kind }
+            guard !items.isEmpty else { continue }
+            print("\(first ? "" : "\n")\(name) (\(items.count))")
+            first = false
+            try await show(items, store: store)
+        }
     case ("save", let id?, 2), ("unsave", let id?, 2):
         let saved = args[0] == "save"
         guard try await store.setSaved(saved, id: id) else {

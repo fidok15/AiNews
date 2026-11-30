@@ -41,7 +41,8 @@ public actor Store {
                 extra TEXT NOT NULL,
                 fetched_at REAL NOT NULL,
                 saved INTEGER NOT NULL DEFAULT 0,
-                cluster_id TEXT
+                cluster_id TEXT,
+                saved_at REAL
             );
             CREATE INDEX IF NOT EXISTS items_published_at ON items(published_at);
             CREATE TABLE IF NOT EXISTS source_state (
@@ -58,6 +59,30 @@ public actor Store {
             sqlite3_close(handle)
             throw StoreError(description: message)
         }
+        // `saved_at` came after the first release. Adding the column touches no row; the
+        // items saved before it get their publication date, the order Saved had until then.
+        // One transaction, so a failure leaves the file as it was. When the app and the CLI
+        // migrate at once, the one that loses finds the column there and goes on.
+        let migrate = """
+            BEGIN IMMEDIATE;
+            ALTER TABLE items ADD COLUMN saved_at REAL;
+            UPDATE items SET saved_at = published_at WHERE saved = 1;
+            COMMIT;
+            """
+        if !Self.hasSavedAt(handle), sqlite3_exec(handle, migrate, nil, nil, nil) != SQLITE_OK {
+            let message = String(cString: sqlite3_errmsg(handle))
+            sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
+            guard Self.hasSavedAt(handle) else {
+                sqlite3_close(handle)
+                throw StoreError(description: "cannot add saved_at to \(path): \(message)")
+            }
+        }
+    }
+
+    private static func hasSavedAt(_ db: OpaquePointer) -> Bool {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_prepare_v2(db, "SELECT saved_at FROM items LIMIT 0", -1, &statement, nil) == SQLITE_OK
     }
 
     deinit { sqlite3_close(db) }
@@ -103,8 +128,8 @@ public actor Store {
                 \(["source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
             """
         let sql = """
-            INSERT INTO items (id, kind, source, title, url, summary, published_at, score, extra, fetched_at, saved, cluster_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO items (id, kind, source, title, url, summary, published_at, score, extra, fetched_at, saved, cluster_id, saved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) \(refresh)
             ON CONFLICT(id) \(refresh)
             """
@@ -116,6 +141,7 @@ public actor Store {
                     item.id, item.kind.rawValue, item.source, item.title, item.url, item.summary,
                     item.publishedAt.timeIntervalSince1970, item.score, extra,
                     item.fetchedAt.timeIntervalSince1970, item.saved, item.clusterID,
+                    item.saved ? item.fetchedAt.timeIntervalSince1970 : nil,
                 ])
             }
             try run("COMMIT")
@@ -259,9 +285,12 @@ public actor Store {
     /// A row's story: its cluster, or the row itself when it is in none.
     private static let story = "COALESCE(cluster_id, id)"
 
-    /// Saved view: every saved item of any age, newest first.
+    /// Saved view: every saved item of any age, in the order of the tabs (news, papers,
+    /// repositories), each kind most recently saved first.
     public func saved() throws -> [Item] {
-        try items("WHERE saved = 1 ORDER BY published_at DESC")
+        try items(
+            "WHERE saved = 1 ORDER BY CASE kind WHEN 'news' THEN 0 WHEN 'paper' THEN 1 ELSE 2 END, saved_at DESC, published_at DESC"
+        )
     }
 
     /// Every stored item published at or after `since`, newest first. Input for dedupe.
@@ -273,10 +302,14 @@ public actor Store {
         try items("WHERE id = ?", [id]).first
     }
 
-    /// Returns false when no item has this id.
+    /// Saving records when (`saved_at`, which orders Saved); saving again keeps the first
+    /// time. Returns false when no item has this id.
     @discardableResult
-    public func setSaved(_ saved: Bool, id: String) throws -> Bool {
-        try run("UPDATE items SET saved = ? WHERE id = ?", [saved, id])
+    public func setSaved(_ saved: Bool, id: String, now: Date = Date()) throws -> Bool {
+        try run(
+            "UPDATE items SET saved = ?, saved_at = CASE WHEN ? = 0 THEN NULL WHEN saved = 1 THEN saved_at ELSE ? END WHERE id = ?",
+            [saved, saved, now.timeIntervalSince1970, id]
+        )
         return sqlite3_changes(db) > 0
     }
 

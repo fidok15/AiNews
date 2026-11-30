@@ -80,20 +80,12 @@ extension Item {
 }
 
 extension Kind {
-    /// The SF Symbol for a kind: on its tab, and on its rows in Saved.
+    /// The SF Symbol for a kind: on its tab, and on its section in Saved.
     var symbol: String {
         switch self {
         case .news: "newspaper"
         case .paper: "doc.text"
         case .repo: "chevron.left.forwardslash.chevron.right"
-        }
-    }
-
-    var name: String {
-        switch self {
-        case .news: "News"
-        case .paper: "Paper"
-        case .repo: "Repository"
         }
     }
 }

@@ -100,6 +100,7 @@ enum Face {
     static let meta = Font.callout                          // the line under a title
     static let number = Font.callout.weight(.semibold).monospacedDigit()
     static let rank = Font.body.weight(.semibold).monospacedDigit()
+    static let section = Font.body.weight(.semibold)        // 13, the headers of Saved
     static let chip = Font.subheadline.weight(.medium)      // 11
     static let footer = Font.footnote                      // 10
     static let icon = Font.body.weight(.medium)             // the pin

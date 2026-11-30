@@ -27,7 +27,8 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     core (`ainews refresh`,
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
-    `ainews list saved`, `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
+    `ainews list saved` (in the app's three sections, each headed with its count),
+    `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
     skips the sources turned off in the app and lists them as off.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
@@ -164,7 +165,13 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
 (path injectable for tests). Tables:
 
 - `items`: the record above, `id` primary key, `UNIQUE(url)`. A conflict on
-  either is handled the same way (rule 2).
+  either is handled the same way (rule 2). One more column, `saved_at`, not on
+  `Item`: when the item was saved, set by `Store.setSaved` (saving again keeps the
+  first time, unsaving clears it) and by an upsert of an item that arrives saved
+  (its `fetched_at`). It came after the first release: opening a database without it
+  adds it in one transaction and gives the rows already saved their `published_at`
+  (the order Saved had), so no saved row is lost or changed otherwise. When two
+  processes migrate at once, the one that loses finds the column and goes on.
 - `source_state(source, etag, last_modified, last_fetch)`: for conditional GET.
 - `disabled_sources(source)`: the sources the user turned off in the gear menu, one
   row each (`Store.disabledSources`, `Store.setEnabled`). The app and the CLI share it.
@@ -250,7 +257,8 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   with the most stars in total. GitHub decides what is on a page (15 to 25
   repositories, in its own order); the view only re-ranks and caps them. A
   snapshot older than the 30 day window is not shown.
-- Saved: `saved = 1`.
+- Saved: `Store.saved()`, `saved = 1` in the tabs' order (news, papers,
+  repositories), each kind most recently saved first (`saved_at`).
 
 Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
 
@@ -561,7 +569,14 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
   again, when it is the only one ticked, shows all. Escape also clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
   in the period, total stars.
-- Saved: all kinds, each with its tab's symbol where the rank would be.
+- Saved: three sections in the tabs' order, News, Papers, GitHub
+  (`AppModel.savedSections`), each headed by the tab's symbol, its name and the
+  count (`SectionHeader`: plain text in the list, not pinned, no fill, a VoiceOver
+  heading). A kind with nothing saved has no section; nothing saved at all is one
+  message. Rows are as on their own tabs, without a rank or a kind symbol, most
+  recently saved first. Headers are lines of the same lazy list (`AppModel.lines`;
+  `entries` are its rows), so the keyboard walks the rows across sections and never
+  lands on a header.
 - Unfolding in place replaces the detail sheet: the chevron under the pin
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
@@ -599,7 +614,8 @@ Rules:
   cross-fade, nothing turns or pulses, the unfold chevron swaps its symbol
   instead of turning, and the list jumps to the keyboard's row instead of
   gliding).
-- Keyboard: arrows move through the list and between tabs, return opens the
+- Keyboard: arrows move through the list (in Saved across its sections, skipping
+  the headers) and between tabs, return opens the
   link, P pins, space unfolds a row, D, W and M pick the period, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
