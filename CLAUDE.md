@@ -95,6 +95,13 @@ description is only a link to that discussion, so it has no `summary`. The
 communities and the `extra` key of each one's discussion are listed in
 `Item.discussionKeys` (`Item.communities` is its keys).
 
+A news item from a feed that is not a community may carry `extra["cites"]`: what
+the entry is about by its links (`RSSAdapter.cited`), the first `href` in its
+description, summary, content or `content:encoded` that points to another site,
+normalised like a news url, kept only when the entry links to at most 10 other
+sites (a digest links to everything it covers and is about none of it). Dedupe
+rule 2 reads it. It lives in `extra`, so no schema change.
+
 A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
 most 3 keys of `Topic` separated by commas, most specific first, or an empty
 string when nothing is clear. `Topic(rawValue:)?.name` is the display name and
@@ -249,8 +256,9 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   company posts have none), then by its newest row. The ranking and the limit
   run in SQLite, so only the shown stories' rows are read; their other
   sources come from the whole window (`Store.stories`, also what the app reads
-  for a saved story's sources). The lead is a row of the period, the
-  publisher's when there is one, else the earliest. Daily starts at midnight
+  for a saved story's sources). The lead is a row of the period: the
+  cluster's lead (Dedupe rule 2, the original) when it is in the period, else
+  the row of a source that is not a community, else the earliest. Daily starts at midnight
   UTC of the day that 24 hours ago falls in, because some sources give dates
   at day precision. Old saved news is in Saved only.
 - Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
@@ -346,17 +354,42 @@ Duplicates are grouped, never deleted.
    fields. A story whose link no other source stores stays a `hackernews` or
    `lobsters` row; when both communities link it, the first one keeps the row
    and the other's keys are added.
-2. **Title similarity (fuzzy).** Normalise (lower case, strip punctuation and
-   filler such as "introducing", "announcing"), then token Jaccard. Compare
-   only items published within 3 days of each other. Matches share a
-   `clusterID`; the earliest published item is the cluster's lead and its id
-   is the cluster id. This is also what groups a Hacker News story with a
-   company post about the same thing under a different URL (a blog.google
-   link next to the DeepMind feed entry). Repositories are never compared: `owner/name` titles
-   say nothing about two repositories being the same thing.
+2. **Same story (`Dedupe.cluster`).** Only news is compared: papers are keyed by
+   their arXiv id already and `owner/name` titles say nothing about two
+   repositories being the same thing. Two news items published within 2 days
+   of each other (`Constants.clusterMaxDaySpan`) are one story when
+   - one cites the other: its `extra["cites"]` is the other's url (a Simon
+     Willison link post about a Hacker News story), or
+   - their titles are alike and they come from different sources. Titles are
+     normalised (lower case, punctuation and filler such as "introducing",
+     "announcing" dropped) and compared by weighted token Jaccard, each token
+     weighing its inverse document frequency over the titles of the news being
+     clustered: a model name or a version weighs a lot, "ai" or "openai"
+     little. A pair matches at 0.25 (`Constants.clusterSimilarityThreshold`).
+     Two similar titles of one publisher are two releases (datasette-charts
+     0.2a0 and 0.3a0), so they never match; two posts of one community can.
+   Matches are transitive and share a `clusterID`, the id of the cluster's
+   lead: the earliest item of a company or lab (`Item.publishers`, the gear
+   menu's Companies and Labs), else the earliest item another member cites,
+   else the earliest. So the story's row opens the original and the others sit
+   under it. This is also what groups a Hacker News story with a company post
+   about the same thing under a different URL.
 
-Embeddings are deliberately not built. Add them only if fuzzy matching is
-shown to miss real duplicates.
+The thresholds are measured, not tuned by eye: `Fixtures/dedupe_news.json`
+holds every news item of one full refresh (2026-11-30, 483 items) and 223
+candidate pairs labelled by hand (42 the same story), and
+`labelledRealPairsMeetThePrecisionTarget` keeps checking them. A wrong merge is
+worse than a miss, so the target is precision 0.95 or better. Measured on that
+set: the old token Jaccard (0.6, 3 days, any source, pairwise) had precision
+0.52 and recall 0.26; links alone 1.0 and 0.05 (the link fires rarely: 78 of 483 items
+cite something, 2 of those cite another stored item); titles weighted by rarity,
+with links, 0.96 and 0.62. Clustering 483 items takes 50 to 100 ms in a debug
+build. Media pairs that say the same thing in other words (0.07 to 0.2) stay
+missed: raising recall past this needs more than titles.
+
+Embeddings are deliberately not built. The misses above are where they would
+help; build them only if those misses matter, and measure them on the same
+labelled set.
 
 ## Conventions
 

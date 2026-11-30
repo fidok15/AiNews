@@ -244,6 +244,8 @@ import Testing
     let names = ids.compactMap { Sources.all[$0]?.name }
     #expect(Set(names).count == names.count)
     #expect(Fmt.sourceName("lobsters") == "Lobsters")
+    // The publishers that lead a story (`Dedupe.cluster`) are the menu's companies and labs.
+    #expect(Item.publishers == Set(Sources.all.filter { [.companies, .labs].contains($0.value.group) }.keys))
 }
 
 @Test func discussionsComeFromEachCommunitysKeys() throws {

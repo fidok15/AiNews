@@ -238,8 +238,9 @@ public actor Store {
     /// day 24 hours ago) because some sources give dates at day precision.
     ///
     /// The ranking and the limit run in SQLite, so only the items of the shown stories are
-    /// read: the lead, an item of the period, the publisher's when there is one, else the
-    /// earliest; and its other sources from the whole window.
+    /// read: the lead, an item of the period: the cluster's lead (the original, see
+    /// `Dedupe.cluster`) when it is in the period, else the publisher's when there is one,
+    /// else the earliest; and its other sources from the whole window.
     public func news(period: Period, now: Date = Date()) throws -> [Story] {
         let start = Constants.dayStart(daysBefore: period.days, now: now)
         let carriers = (["SELECT story, source FROM n"] + Item.discussionKeys.sorted { $0.key < $1.key }.map {
@@ -262,7 +263,9 @@ public actor Store {
         return keys.compactMap { key in
             let all = members[key] ?? []
             let inPeriod = all.filter { $0.publishedAt >= start }
-            guard let lead = inPeriod.first(where: { !Item.communities.contains($0.source) }) ?? inPeriod.first
+            // The cluster's lead (`Dedupe.cluster`: the original) when it is in the period.
+            guard let lead = inPeriod.first(where: { $0.id == key })
+                ?? inPeriod.first(where: { !Item.communities.contains($0.source) }) ?? inPeriod.first
             else { return nil }
             return Story(item: lead, others: all.filter { $0.id != lead.id })
         }
