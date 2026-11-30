@@ -20,20 +20,30 @@ public struct HFPapersAdapter: SourceAdapter {
         var seen = Set<String>()
         var succeeded = false
         var lastError: Error = URLError(.badServerResponse)
+        var owed: [String] = []
 
-        for day in Self.days(since: since, now: now, lastFetch: state?.lastFetch) {
+        // Days a previous fetch failed on are asked again until they answer or leave the window.
+        let first = since.formatted(Self.dayStyle)
+        let days = Set(Self.days(since: since, now: now, lastFetch: state?.lastFetch))
+            .union((state?.owed ?? []).filter { $0 >= first })
+        // "YYYY-MM-DD" sorts by date.
+        for day in days.sorted() {
             let response: HTTPResponse
             do {
                 response = try await http.get(Self.url(day: day))
             } catch {
                 lastError = error
+                owed.append(day)
                 continue
             }
             // A day the server rejects (400 for a date it considers the future) or fails on
-            // is skipped. The recent days are fetched again on the next refresh anyway.
+            // is owed: asked again on the next fetch.
             guard response.status == 200,
                 let entries = try? JSONSerialization.jsonObject(with: response.body) as? [[String: Any]]
-            else { continue }
+            else {
+                owed.append(day)
+                continue
+            }
             succeeded = true
             for entry in entries {
                 guard let item = Self.item(entry, day: day, fetchedAt: now),
@@ -46,7 +56,7 @@ public struct HFPapersAdapter: SourceAdapter {
         // Nothing answered (offline, API down): fail, so the refresh does not record this
         // as a fetch and the days are requested again next time.
         guard succeeded else { throw lastError }
-        return FetchResult(items: items)
+        return FetchResult(items: items, owed: owed)
     }
 
     // MARK: Days
@@ -55,7 +65,8 @@ public struct HFPapersAdapter: SourceAdapter {
     private static let dayStyle = Date.ISO8601FormatStyle().year().month().day()
 
     /// UTC days to request, oldest first: the whole window on the first fetch, afterwards
-    /// the last `refetchDays` days plus any earlier days since `lastFetch`.
+    /// the last `refetchDays` days plus any earlier days since `lastFetch`. The days still
+    /// owed (`SourceState.owed`) are added by `fetch`.
     static func days(since: Date, now: Date, lastFetch: Date?) -> [String] {
         let startOfDay = { (date: Date) in (try? Date(date.formatted(dayStyle), strategy: dayStyle)) ?? date }
         let today = startOfDay(now)

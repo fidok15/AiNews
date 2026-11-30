@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 
 @testable import AiNewsCore
@@ -246,4 +247,203 @@ private actor Recorder: HTTPClient {
     #expect(Refresh.reason(RSSError(source: "openai", status: 503)) == "the feed answered HTTP 503")
     #expect(Refresh.reason(NSError(domain: XMLParser.errorDomain, code: 4)) == "the answer could not be read")
     #expect(Refresh.reason(Boom()) == "Boom()")
+}
+
+/// An adapter that runs async code, for tests that act while a refresh is under way.
+private struct AsyncAdapter: SourceAdapter {
+    let source: String
+    let handler: @Sendable (HTTPClient) async throws -> FetchResult
+
+    func fetch(since: Date, http: HTTPClient, state: SourceState?) async throws -> FetchResult {
+        try await handler(http)
+    }
+}
+
+/// Two refreshes of one database never run at once, in one process or two (each opens its
+/// own `Store`); the second says so. The lock goes with the refresh that held it.
+@Test func aSecondRefreshOfTheSameDatabaseSaysOneIsRunning() async throws {
+    try await withStore { store in
+        let (started, startedNow) = AsyncStream.makeStream(of: Void.self)
+        let (release, releaseNow) = AsyncStream.makeStream(of: Void.self)
+        let slow = AsyncAdapter(source: "openai") { _ in
+            startedNow.yield()
+            for await _ in release { break }
+            return FetchResult(items: [])
+        }
+        let first = Task { try await Refresh.run(store: store, http: NoHTTP(), adapters: [slow], now: now) }
+        for await _ in started { break }
+
+        let other = try Store(path: store.path)
+        await #expect(throws: RefreshBusy()) { try await Refresh.run(store: other, http: NoHTTP(), adapters: [], now: now) }
+        #expect(Refresh.isRunning(store.path))
+        releaseNow.yield()
+        _ = try await first.value
+        #expect(!Refresh.isRunning(store.path))
+        _ = try await Refresh.run(store: other, http: NoHTTP(), adapters: [], now: now)
+    }
+}
+
+/// A source's items and its validators are stored together or not at all.
+@Test func itemsAndValidatorsOfASourceCommitTogether() async throws {
+    try await withStore { store in
+        var db: OpaquePointer?
+        #expect(sqlite3_open(store.path, &db) == SQLITE_OK)
+        let failing = "CREATE TRIGGER no_state BEFORE INSERT ON source_state BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+        #expect(sqlite3_exec(db, failing, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+
+        let adapter = FakeAdapter(source: "openai") { _, _ in
+            FetchResult(items: [news("Voxtral 3", url: "https://example.com/voxtral-3", source: "openai")], etag: "\"v2\"")
+        }
+        let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        #expect(summary.sources.first?.error != nil)
+        #expect(try await store.items(since: .distantPast).isEmpty)
+        #expect(try await store.sourceState(for: "openai") == nil)
+    }
+}
+
+/// What an adapter still owes is stored with its validators and handed back next time.
+@Test func whatASourceOwesIsHandedBackOnTheNextRefresh() async throws {
+    try await withStore { store in
+        let adapter = FakeAdapter(source: "anthropic") { _, state in
+            FetchResult(items: [], owed: (state?.owed ?? []) + ["https://example.com/\(state?.owed.count ?? 0)"])
+        }
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        #expect(try await store.sourceState(for: "anthropic")?.owed == ["https://example.com/0", "https://example.com/1"])
+    }
+}
+
+/// The label pass writes only its own keys: a paper refreshed meanwhile keeps the new values.
+@Test func labellingPatchesOnlyItsOwnKeys() async throws {
+    let paper = Item(
+        id: Item.makeID(canonicalKey: "2401.00001"), kind: .paper, source: "hf_papers", title: "A speech model",
+        url: "https://arxiv.org/abs/2401.00001", publishedAt: now.addingTimeInterval(-day),
+        extra: ["arxiv_id": "2401.00001", "github_stars": "1"], fetchedAt: now
+    )
+    /// While arXiv is asked, another writer stores newer numbers for the paper.
+    actor Interloper: HTTPClient {
+        let store: Store, newer: Item
+        init(store: Store, newer: Item) { (self.store, self.newer) = (store, newer) }
+        func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+            try await store.upsert([newer])
+            return HTTPResponse(status: 404)
+        }
+    }
+    try await withStore { store in
+        try await store.upsert([paper])
+        var newer = paper
+        newer.extra["github_stars"] = "99"
+        _ = try await Refresh.run(store: store, http: Interloper(store: store, newer: newer), adapters: [], now: now)
+        let row = try #require(try await store.item(id: paper.id))
+        #expect(row.extra["github_stars"] == "99")
+        #expect(row.extra["topics"] != nil)
+    }
+}
+
+/// A publisher's row that a community links to stays while either part is in the window,
+/// so the community's next fetch merges into it instead of bringing back a row of its own.
+@Test func aMergedRowStaysWhileItsCommunityPostIsInTheWindow() async throws {
+    try await withStore { store in
+        let url = "https://example.com/voxtral-3"
+        let publisher = news("Voxtral 3", url: url, source: "openai", ageDays: 29)
+        var community = news("Voxtral 3 is out", url: url, source: "hackernews", ageDays: 1)
+        community.extra = ["hn_url": "https://news.ycombinator.com/item?id=1", "hn_points": "300"]
+        let post = community
+        let hn = FakeAdapter(source: "hackernews") { since, _ in FetchResult(items: post.publishedAt >= since ? [post] : []) }
+        _ = try await Refresh.run(
+            store: store, http: NoHTTP(), adapters: [FakeAdapter(source: "openai") { _, _ in FetchResult(items: [publisher]) }, hn],
+            now: now
+        )
+        // Five days on the article is older than the window, the discussion is not.
+        let later = now.addingTimeInterval(5 * day)
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [hn], now: later)
+        let row = try #require(try await store.item(id: publisher.id))
+        #expect(row.source == "openai" && row.title == "Voxtral 3" && row.extra["hn_points"] == "300")
+        // Once the discussion has left the window too, the row goes and does not come back.
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [hn], now: now.addingTimeInterval(31 * day))
+        #expect(try await store.items(since: .distantPast).isEmpty)
+    }
+}
+
+/// Turned off while a refresh runs, a source gets no further requests from it, and with
+/// papers off neither does arXiv; it has no entry in the summary, like a source that was off.
+@Test func aSourceTurnedOffDuringARefreshIsNotRequestedAgain() async throws {
+    /// Turns Hugging Face off when it answers the first time.
+    actor SwitchOff: HTTPClient {
+        let store: Store
+        var urls: [URL] = []
+        init(store: Store) { self.store = store }
+        func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
+            urls.append(url)
+            try await store.setEnabled(false, source: "hf_papers")
+            return HTTPResponse(status: 200, body: Data("[]".utf8))
+        }
+    }
+    try await withStore { store in
+        try await store.upsert([Item(
+            id: Item.makeID(canonicalKey: "2401.00001"), kind: .paper, source: "hf_papers", title: "A paper",
+            url: "https://arxiv.org/abs/2401.00001", publishedAt: now.addingTimeInterval(-day),
+            extra: ["arxiv_id": "2401.00001"], fetchedAt: now
+        )])
+        let http = SwitchOff(store: store)
+        let summary = try await Refresh.run(store: store, http: http, adapters: [HFPapersAdapter(now: { now })], now: now)
+        #expect(await http.urls.count == 1)
+        #expect(summary.sources.isEmpty)
+        #expect(try await store.sourceState(for: "hf_papers") == nil)
+    }
+}
+
+/// Turned on while a refresh runs, a source is fetched by a follow-up when it ends.
+@Test func aSourceTurnedOnDuringARefreshIsFetchedWhenItEnds() async throws {
+    try await withStore { store in
+        try await store.setEnabled(false, source: "mistral")
+        let openai = AsyncAdapter(source: "openai") { _ in
+            try await store.setEnabled(true, source: "mistral")
+            return FetchResult(items: [])
+        }
+        let mistral = FakeAdapter(source: "mistral") { _, _ in
+            FetchResult(items: [news("Voxtral 3", url: "https://example.com/voxtral-3", source: "mistral")])
+        }
+        let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [openai, mistral], now: now)
+        #expect(summary.sources.map(\.source) == ["openai", "mistral"])
+        #expect(try await store.sourceState(for: "mistral")?.lastFetch == now)
+        #expect(try await store.items(since: .distantPast).count == 1)
+    }
+}
+
+private func repo(_ name: String, firstSeen: Double, fetched: Double, saved: Bool = false) -> Item {
+    Item(
+        id: Item.makeID(canonicalKey: "https://github.com/\(name)"), kind: .repo, source: "github_trending",
+        title: name, url: "https://github.com/\(name)", publishedAt: now.addingTimeInterval(-firstSeen * day),
+        score: 100, extra: ["stars_weekly": "10"], fetchedAt: now.addingTimeInterval(-fetched * day), saved: saved
+    )
+}
+
+/// What a trending fetch answers when all three pages are unchanged.
+private let unchangedTrending = FakeAdapter(source: "github_trending") { _, state in FetchResult(items: [], etag: state?.etag) }
+
+/// A snapshot the pages keep confirming (304) is current, however long ago it changed.
+@Test func anUnchangedTrendingSnapshotStaysWhileThePagesConfirmIt() async throws {
+    try await withStore { store in
+        try await store.upsert([repo("o/old", firstSeen: 40, fetched: 40)])
+        try await store.setSourceState(SourceState(source: "github_trending", etag: "a b c", lastFetch: now.addingTimeInterval(-day)))
+        #expect(try await store.repos(period: .weekly, now: now).map(\.title) == ["o/old"])
+        _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [unchangedTrending], now: now)
+        #expect(try await store.repos(period: .weekly, now: now).map(\.title) == ["o/old"])
+    }
+}
+
+/// Trending's window count is the current snapshot: a saved repository that left it does
+/// not count, one first seen long ago that is still on it does.
+@Test func trendingCountsTheCurrentSnapshot() async throws {
+    try await withStore { store in
+        try await store.upsert([
+            repo("o/left", firstSeen: 5, fetched: 4, saved: true),
+            repo("o/long1", firstSeen: 40, fetched: 3), repo("o/long2", firstSeen: 40, fetched: 3),
+            repo("o/new", firstSeen: 2, fetched: 3),
+        ])
+        let summary = try await Refresh.run(store: store, http: NoHTTP(), adapters: [unchangedTrending], now: now)
+        #expect(summary.sources.first?.windowCount == 3)
+    }
 }

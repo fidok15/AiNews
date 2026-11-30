@@ -115,4 +115,26 @@ private func liveSite() throws -> FakeHTTP {
             try await AnthropicAdapter().fetch(since: .distantPast, http: http, state: nil)
         }
     }
+
+    /// An article that answered with a transient error is owed and opened again, even when
+    /// the sitemap answers 304 next time; one that is gone (404, 410) is not.
+    @Test func anArticleThatFailedIsOpenedAgainUntilItAnswers() async throws {
+        let since = date("2026-11-10T00:00:00Z")
+        let flaky = FakeHTTP([
+            sitemapURL: HTTPResponse(status: 200, body: try fixture("anthropic_sitemap.xml")),
+            ipoURL: HTTPResponse(status: 503),
+            evaluatorsURL: HTTPResponse(status: 410),
+        ])
+        let first = try await AnthropicAdapter().fetch(since: since, http: flaky, state: nil)
+        #expect(first.items.isEmpty)
+        #expect(first.owed == [ipoURL])
+
+        let healed = try liveSite()
+        let state = SourceState(source: "anthropic", etag: "\"abc\"", lastFetch: Date(), owed: first.owed)
+        let unchanged = FakeHTTP([sitemapURL: HTTPResponse(status: 304), ipoURL: try await healed.get(URL(string: ipoURL)!)])
+        let second = try await AnthropicAdapter().fetch(since: since, http: unchanged, state: state)
+        #expect(second.items.map(\.url) == [ipoURL])
+        #expect(second.owed == [])
+        #expect(await unchanged.requests == [sitemapURL, ipoURL])
+    }
 }

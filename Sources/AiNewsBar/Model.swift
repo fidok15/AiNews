@@ -251,8 +251,7 @@ final class AppModel: ObservableObject {
             await reload()
             return
         }
-        // A refresh that is running was asked without them: one more follows it.
-        if enabled, refreshing { followUp = true }
+        // A refresh that is running fetches them in its follow-up pass (`Refresh.run`).
         if enabled, !refreshing { await refresh() } else { await reload() }
     }
 
@@ -406,6 +405,10 @@ final class AppModel: ObservableObject {
         let started = Date()
         do {
             try await runRefresh()
+        } catch is RefreshBusy {
+            // The CLI is refreshing the same database: not an error. Stay in the running
+            // state until it ends, then show what it stored.
+            if let store { while Refresh.isRunning(store.path) { try? await Task.sleep(for: .seconds(1)) } }
         } catch {
             errorText = "Refresh did not finish (\(error)). Check the connection and try Refresh again."
         }
@@ -414,14 +417,7 @@ final class AppModel: ObservableObject {
         if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
         await reload()
         refreshing = false
-        if followUp {
-            followUp = false
-            await refresh()
-        }
     }
-
-    /// A source was turned on while a refresh ran: refresh once more when it ends.
-    private var followUp = false
 
     /// REFRESH HOOK. The one place the UI asks for new data: the core refresh, which runs
     /// off the main actor. A source that fails does not fail the refresh; the footer counts

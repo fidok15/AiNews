@@ -239,8 +239,9 @@ private final class Clock: @unchecked Sendable {
             await http.set("daily", HTTPResponse(status: 200, body: try fixture("github_trending_edge_cases.html"), etag: "W/\"d2\""))
             let third = try await Refresh.run(store: store, http: http, adapters: [adapter], now: clock.now)
             // 3 new repositories, 10 on the pages now. Only obra/superpowers left every page,
-            // and it is saved; the other three old daily ones are on another page too.
-            #expect(third.sources == [.init(source: "github_trending", itemCount: 10, error: nil, windowCount: 11)])
+            // and it is saved; the other three old daily ones are on another page too. The
+            // window count is the snapshot: the saved one that left does not count.
+            #expect(third.sources == [.init(source: "github_trending", itemCount: 10, error: nil, windowCount: 10)])
             #expect(third.removed == 0)
             #expect(try await titles(.daily) == ["greenshot/greenshot", "github/advisory-database", "ed-donner/undercover"])
             // Still on their other pages, with fresh numbers and without the daily key.
