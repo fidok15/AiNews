@@ -120,12 +120,61 @@ final class AppModel: ObservableObject {
         if demo {
             do { try await store.upsert(DemoData.items(now: Date())) } catch { report(error) }
         }
+        do { refreshSettings = try await store.refreshSettings() } catch { report(error) }
         await reload(animated: false)
-        guard !demo, frozenTime == nil else { return }
-        Task {
-            while true {
-                await refreshIfDue(minimumAge: Constants.backgroundRefreshInterval)
-                try? await Task.sleep(for: .seconds(Constants.backgroundRefreshInterval))
+        scheduleBackground()
+    }
+
+    // MARK: Refresh settings
+
+    /// The refresh settings as stored (`Store.refreshSettings`), shown in Settings.
+    @Published private(set) var refreshSettings = RefreshSettings.defaults
+    /// The background loop, and the interval it runs at; nil while none runs.
+    private var background: Task<Void, Never>?
+    private(set) var backgroundInterval: TimeInterval?
+    /// How the background loop waits; the tests record the interval instead of waiting.
+    var pause: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+
+    /// Stores the settings and reschedules the background loop at once.
+    func setRefreshSettings(_ settings: RefreshSettings) async {
+        guard let store else { return }
+        do {
+            try await store.setRefreshSettings(settings)
+        } catch {
+            errorText = "Could not save the refresh settings (\(error)). Try again."
+            return
+        }
+        refreshSettings = settings
+        scheduleBackground()
+    }
+
+    /// A binding to one refresh setting, for the settings window.
+    func refreshSetting<Value>(_ key: WritableKeyPath<RefreshSettings, Value>) -> Binding<Value> {
+        Binding(get: { [self] in refreshSettings[keyPath: key] },
+                set: { [self] value in
+                    var settings = refreshSettings
+                    settings[keyPath: key] = value
+                    Task { await setRefreshSettings(settings) }
+                })
+    }
+
+    /// Replaces the background loop with one at the current interval, or none when Off.
+    /// The new loop first refreshes only if the data is older than its interval, and a
+    /// refresh attempted within that interval counts (`refreshIfDue`), so shortening the
+    /// interval brings at most one refresh, never a burst.
+    private func scheduleBackground() {
+        background?.cancel()
+        background = nil
+        backgroundInterval = nil
+        let interval = refreshSettings.background
+        guard !demo, frozenTime == nil, interval > 0 else { return }
+        backgroundInterval = interval
+        background = Task {
+            while !Task.isCancelled {
+                // Its own task: rescheduling cancels the loop, never a refresh it started.
+                await Task { await refreshIfDue(minimumAge: interval) }.value
+                guard !Task.isCancelled else { return }
+                await pause(interval)
             }
         }
     }
@@ -397,10 +446,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Popover lifecycle
 
-    func opened() {
-        guard !isOpen else { return }
+    /// Returns the reload and refresh it starts, for the tests.
+    @discardableResult
+    func opened() -> Task<Void, Never>? {
+        guard !isOpen else { return nil }
         isOpen = true
-        guard frozenTime == nil else { return }
+        guard frozenTime == nil else { return nil }
         // The entrance plays from the first frame the popover is on screen.
         developed = false
         opens += 1
@@ -411,9 +462,9 @@ final class AppModel: ObservableObject {
             guard isOpen, open == opens else { return }
             self.developed = true
         }
-        Task {
+        return Task {
             await reload(animated: false)
-            await refreshIfDue(minimumAge: Constants.openRefreshMinimumAge)
+            if let age = refreshSettings.openRefreshAge { await refreshIfDue(minimumAge: age) }
         }
     }
 
@@ -472,12 +523,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var lastAttempt = Date.distantPast
+    /// When the app last started a refresh; the tests set it back.
+    var lastAttempt = Date.distantPast
     /// Where the refresh asks; the tests answer from fixtures.
     var http: HTTPClient = URLSessionHTTPClient()
 
-    /// Refreshes when the oldest source is older than `minimumAge`, as CLAUDE.md asks:
-    /// 15 minutes when the popover opens, an hour in the background.
+    /// Refreshes when the oldest source is older than `minimumAge`: the background interval,
+    /// or the age set for opening the popover (`RefreshSettings`).
     func refreshIfDue(minimumAge: TimeInterval) async {
         // A source that always fails never gets a last fetch; the attempt time stops it
         // from triggering a refresh on every open.

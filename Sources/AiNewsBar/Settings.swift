@@ -2,9 +2,11 @@ import AiNewsCore
 import AppKit
 import SwiftUI
 
-/// The settings window: only the settings the popover already has, bound to the same model
+/// The settings window: the settings the popover has, bound to the same model
 /// (`AppModel.enabled`, `AppModel.shown`), so a change in one place shows in the other at
-/// once. A system `Form` of system controls in a standard window; its look is the system's.
+/// once, and the two that only live here, how the app refreshes by itself
+/// (`AppModel.refreshSetting`). A system `Form` of system controls in a standard window;
+/// its look is the system's.
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -31,6 +33,24 @@ struct SettingsView: View {
                         Button("Show in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                         }
+                    }
+                }
+            }
+            Section("Refresh") {
+                Picker(selection: model.refreshSetting(\.background)) {
+                    ForEach(RefreshSettings.backgroundChoices, id: \.self) { Text(Self.every($0)).tag($0) }
+                } label: {
+                    Text("Background refresh")
+                    Text("Every 30 minutes is the most often: the sources change slowly, so refreshing more often "
+                        + "would only repeat requests that return nothing new. Off leaves Refresh and opening the popover.")
+                }
+                Toggle(isOn: model.refreshSetting(\.onOpen)) {
+                    Text("Refresh when the popover opens")
+                    Text("Only when the data is older than the age below.")
+                }
+                if model.refreshSettings.onOpen {
+                    Picker("When older than", selection: model.refreshSetting(\.openAge)) {
+                        ForEach(RefreshSettings.openAgeChoices, id: \.self) { Text(Self.minutes($0)).tag($0) }
                     }
                 }
             }
@@ -65,6 +85,18 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(minWidth: 460, minHeight: 520)
     }
+
+    /// "Every hour", or "Off" for 0.
+    static func every(_ seconds: TimeInterval) -> String {
+        switch Int(seconds) {
+        case 0: "Off"
+        case 3600: "Every hour"
+        case let s where s % 3600 == 0: "Every \(s / 3600) hours"
+        case let s: "Every \(s / 60) minutes"
+        }
+    }
+
+    static func minutes(_ seconds: TimeInterval) -> String { "\(Int(seconds) / 60) minutes" }
 
     /// A switch with what it switches and, beneath, its state or the last outcome.
     private func toggle(_ title: String, outcome: String, isOn: Binding<Bool>) -> some View {

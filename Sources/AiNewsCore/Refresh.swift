@@ -263,8 +263,8 @@ public enum Refresh {
     static func retries(_ reason: String) -> String { "\(reason); the next refresh retries" }
 
     /// True when the oldest `lastFetch` among the sources is at least `minimumAge` old, or
-    /// a source was never fetched (nil). Pass `Constants.backgroundRefreshInterval` for the
-    /// background timer and `Constants.openRefreshMinimumAge` when the app is opened.
+    /// a source was never fetched (nil). The app passes its background interval for the
+    /// background timer and its open age when the popover opens (`RefreshSettings`).
     public static func isDue(oldestLastFetch: Date?, minimumAge: TimeInterval, now: Date = Date()) -> Bool {
         guard let oldestLastFetch else { return true }
         return now.timeIntervalSince(oldestLastFetch) >= minimumAge

@@ -721,3 +721,110 @@ private struct Gate: SourceAdapter {
     await settle { model.topics.isEmpty }
     #expect(try await store.shownTopics().isEmpty)
 }
+
+// MARK: Refresh settings
+
+/// The waits of the background loop, recorded instead of waited out.
+@MainActor private final class Pauses {
+    var values: [TimeInterval] = []
+    /// How many waits were cut short, by a rescheduled or stopped loop.
+    var cancelled = 0
+}
+
+/// A live (not demo) model on a fresh database in its own folder, asking `Recorder`, its
+/// background loop recording each wait. `settings` are stored before the model starts.
+@MainActor private func liveModel(_ settings: RefreshSettings? = nil) async throws -> (AppModel, Recorder, Pauses, URL) {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    let path = directory.appending(path: "ainews.sqlite").path
+    if let settings { try await Store(path: path).setRefreshSettings(settings) }
+    let model = AppModel(demo: false, path: path)
+    let http = Recorder(), pauses = Pauses()
+    model.http = http
+    model.pause = { seconds in
+        pauses.values.append(seconds)
+        try? await Task.sleep(for: .seconds(86_400))
+        if Task.isCancelled { pauses.cancelled += 1 }
+    }
+    await model.start()
+    return (model, http, pauses, directory)
+}
+
+/// Waits until `condition` holds, for at most 20 seconds.
+@MainActor private func until(_ condition: () async -> Bool) async throws {
+    for _ in 0..<2000 where !(await condition()) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await condition())
+}
+
+/// Each background choice replaces the running loop at once: the old wait ends and the
+/// new one has the new interval. A refresh just ran, so a shorter interval fires none.
+@MainActor @Test func eachBackgroundChoiceReschedulesTheTimerWithoutABurst() async throws {
+    let (model, http, pauses, directory) = try await liveModel()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // The defaults are today's behaviour: a refresh at start, then an hour.
+    #expect(model.refreshSettings == .defaults && model.backgroundInterval == 3600)
+    try await until { pauses.values == [3600] }
+    let asked = await http.urls.count
+    #expect(asked > 0)
+
+    let choices: [TimeInterval] = [1800, 10_800, 21_600, 3600]
+    for choice in choices {
+        var settings = model.refreshSettings
+        settings.background = choice
+        await model.setRefreshSettings(settings)
+        #expect(model.backgroundInterval == choice)
+        try await until { pauses.values.last == choice }
+    }
+    // One wait per schedule: every old loop stopped when it was replaced.
+    #expect(pauses.values == [3600] + choices)
+    try await until { pauses.cancelled == choices.count }
+    #expect(await http.urls.count == asked)
+    #expect(try await model.store?.refreshSettings().background == 3600)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+}
+
+/// Off runs no background loop, and Refresh still refreshes.
+@MainActor @Test func offStopsBackgroundRefreshButNotManualRefresh() async throws {
+    let (model, http, pauses, directory) = try await liveModel()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try await until { pauses.values == [3600] }
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+    #expect(model.backgroundInterval == nil)
+    try await until { pauses.cancelled == 1 }
+    let asked = await http.urls.count
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(pauses.values == [3600])
+    #expect(await http.urls.count == asked)
+
+    await model.refresh()
+    #expect(await http.urls.count > asked)
+    #expect(pauses.values == [3600])
+}
+
+/// Opening the popover refreshes only with the toggle on, and only when the data is older
+/// than the age chosen.
+@MainActor @Test func refreshOnOpenRespectsTheToggleAndTheAge() async throws {
+    let (model, http, _, directory) = try await liveModel(RefreshSettings(background: 0, onOpen: false, openAge: 900))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try #require(model.store)
+    #expect(model.backgroundInterval == nil)
+    func open() async { await model.opened()?.value; model.closed() }
+
+    // Never fetched, but the toggle is off: no request.
+    await open()
+    #expect(await http.urls.isEmpty)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+    await open()
+    let asked = await http.urls.count
+    #expect(asked > 0)
+
+    // Every source fetched 10 minutes ago: 15 minutes is not due, 5 minutes is.
+    for adapter in Adapters.all {
+        try await store.setSourceState(SourceState(source: adapter.source, lastFetch: Date().addingTimeInterval(-600)))
+    }
+    model.lastAttempt = .distantPast
+    await open()
+    #expect(await http.urls.count == asked)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: true, openAge: 300))
+    await open()
+    #expect(await http.urls.count > asked)
+}

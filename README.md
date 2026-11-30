@@ -127,7 +127,8 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
   AiNews.
 - Settings is a window with the same switches as the gear menu and the topic menu, Launch at
   login, the version, Check for app updates and where the database is, with a button that
-  shows it in Finder. A change there shows in the popover at once, and the other way round.
+  shows it in Finder. It also sets how often the app refreshes by itself and whether opening
+  the popover refreshes; `ainews refresh` always refreshes. A change there shows in the popover at once, and the other way round.
 - The dot next to the name is green when every source answered the last refresh, orange
   when some did not, and grey before the first one. The footer says when the last refresh
   was and how many sources failed; the count opens the list of them.
@@ -157,7 +158,10 @@ source can be turned off in the gear menu.
   `ainews update`. There is no account, no analytics and no server of its own.
 - Requests carry a generic browser `User-Agent` and nothing about you: no name, email,
   identifier or the list of things you pinned.
-- It refreshes at most once an hour, and when you open it after 15 minutes or more. Feeds are
+- It refreshes at most once an hour, and when you open it after 15 minutes or more. Settings
+  can change both: every 30 minutes, 1, 3 or 6 hours or never in the background, and on open
+  after 5, 15 or 60 minutes or never. 30 minutes is the most often, because the sources change
+  slowly and more often would only repeat requests that return nothing new. Feeds are
   fetched with conditional requests, so an unchanged feed costs one short answer.
 - Everything is stored in one SQLite file on your Mac:
   `~/Library/Application Support/AiNews/ainews.sqlite`.
