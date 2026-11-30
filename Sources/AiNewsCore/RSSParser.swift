@@ -7,6 +7,8 @@ struct FeedEntry: Equatable {
     var link = ""
     var summary = ""
     var date: Date?
+    /// RSS 2.0 `<comments>`: where a community discusses the item (Lobsters).
+    var comments = ""
 }
 
 /// Parses RSS 2.0 and Atom feeds with Foundation's `XMLParser`.
@@ -153,6 +155,8 @@ private final class FeedDelegate: NSObject, XMLParserDelegate {
                 entry?.title = value
             } else if name == "link" {
                 entry?.link = value
+            } else if name == "comments" {
+                entry?.comments = value
             } else if let rank = Self.dateElements.firstIndex(of: name), rank < dateRank,
                       let date = RSSParser.date(from: value) {
                 entry?.date = date

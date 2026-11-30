@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xml:lang="en-us" xmlns="http://www.w3.org/2005/Atom"><title>Simon Willison's Weblog</title><link href="http://simonwillison.net/" rel="alternate"/><link href="http://simonwillison.net/atom/everything/" rel="self"/><id>http://simonwillison.net/</id><updated>2026-11-29T23:58:09+00:00</updated><author><name>Simon Willison</name></author><entry><title>Lenny's Podcast: Coding is solved—now what do we do? - Simon Willison</title><link href="https://simonwillison.net/2026/Nov/29/lennys-podcast/" rel="alternate"/><published>2026-11-29T23:58:09+00:00</published><updated>2026-11-29T23:58:09+00:00</updated><id>https://simonwillison.net/2026/Nov/29/lennys-podcast/</id><summary type="html">
+    
+&lt;p&gt;&lt;strong&gt;&lt;a href="https://www.lennysnewsletter.com/p/coding-is-solvednow-what-do-we-do"&gt;Lenny&amp;#x27;s Podcast: Coding is solved—now what do we do? - Simon Willison&lt;/a&gt;&lt;/strong&gt;&lt;/p&gt;
+I made my second appearance on Lenny Rachitsky's podcast this morning (recorded on the 16th of November), a follow-up to &lt;a href="https://simonwillison.net/2026/Apr/2/lennys-podcast/"&gt;our conversation back in April&lt;/a&gt;. We talked about what has changed in software engineering over the past twelve months thanks to widespread adoption of coding agents.&lt;/p&gt;
+&lt;p&gt;At one point Lenny asked me if I think we will continue to need experienced engineers, and I said:&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;There are so many skills here around understanding what's possible to build, what's a good idea to build, what are the trade-offs in these things that we decide to go ahead and build? What are the characteristics that matter? How do you make sure it's performant and secure and all of these things. These are all responsibilities of engineers. The only one that's sort of fading away is the ability to sit down and type out the code. And typing out the code is something which a lot of people really enjoy, that was their favorite parts of the job. [...]&lt;/p&gt;
+&lt;p&gt;But the fact that I have those engineering skills is the reason I can operate these things so fast. I have trouble imagining a future in which somebody who's not technically engaged with what's going on, who isn't a specialist, is conjuring up software that's not just good for personal use but good for other people to use as well.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;p&gt;We covered a whole lot of ground in the episode. Here's &lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso"&gt;the YouTube version&lt;/a&gt;:&lt;/p&gt;
+&lt;p&gt;&lt;lite-youtube videoid="izuAcwXLDso" js-api="js-api"
+  title="Coding is solved: Now what do we do?"
+  playlabel="Play: Coding is solved: Now what do we do?"
+&gt; &lt;/lite-youtube&gt;&lt;/p&gt;
+
+&lt;p&gt;Here's a Claude-assisted index of other interesting topics we covered:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=437s"&gt;7:17&lt;/a&gt; AI mania&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=660s"&gt;11:00&lt;/a&gt; The game that got fun overnight&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=873s"&gt;14:33&lt;/a&gt; Maybe robots don't need world models&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=1035s"&gt;17:15&lt;/a&gt; Finding the beep in the box&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=1358s"&gt;22:38&lt;/a&gt; Advice for building a game: Three.js, mobile-friendly, and Robot Love&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=1694s"&gt;28:14&lt;/a&gt; The default moat is gone&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2058s"&gt;34:18&lt;/a&gt; Deep Blue: it doesn't get easier, you just get faster&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2230s"&gt;37:10&lt;/a&gt; The job is management now&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2426s"&gt;40:26&lt;/a&gt; Has any career been upended this quickly?&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2539s"&gt;42:19&lt;/a&gt; Mathematicians are having it worse&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2673s"&gt;44:33&lt;/a&gt; OpenAI accidentally hacking Hugging Face&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=2965s"&gt;49:25&lt;/a&gt; The million fridges problem&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=3179s"&gt;52:59&lt;/a&gt; The Challenger disaster that didn't happen: prompt injection&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=3478s"&gt;57:58&lt;/a&gt; Predictions for 2027: speed&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=3669s"&gt;1:01:09&lt;/a&gt; Recursive self-improvement is already happening&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=3889s"&gt;1:04:49&lt;/a&gt; Agents don't have agency&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=3992s"&gt;1:06:32&lt;/a&gt; Prediction check: 50% of engineers writing 95% of their code with AI (we're there, at least among the engineers I can observe)&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=4099s"&gt;1:08:19&lt;/a&gt; Prediction check: mid-career engineers in the most trouble (not sure, it may be juniors instead)&lt;/li&gt;
+&lt;li&gt;&lt;a href="https://www.youtube.com/watch?v=izuAcwXLDso&amp;amp;t=4208s"&gt;1:10:08&lt;/a&gt; Prediction check: kākāpō will have an outstanding breeding season (spectacular)&lt;/li&gt;
+&lt;/ul&gt;
+
+
+    &lt;p&gt;Tags: &lt;a href="https://simonwillison.net/tags/ai"&gt;ai&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/prompt-injection"&gt;prompt-injection&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/generative-ai"&gt;generative-ai&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/llms"&gt;llms&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/podcast-appearances"&gt;podcast-appearances&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/coding-agents"&gt;coding-agents&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/deep-blue"&gt;deep-blue&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/november-2025-inflection"&gt;november-2025-inflection&lt;/a&gt;&lt;/p&gt;
+
+
+
+</summary><category term="ai"/><category term="prompt-injection"/><category term="generative-ai"/><category term="llms"/><category term="podcast-appearances"/><category term="coding-agents"/><category term="deep-blue"/><category term="november-2025-inflection"/></entry><entry><title>sqlite-utils 4.2.2</title><link href="https://simonwillison.net/2026/Nov/29/sqlite-utils/" rel="alternate"/><published>2026-11-29T22:28:22+00:00</published><updated>2026-11-29T22:28:22+00:00</updated><id>https://simonwillison.net/2026/Nov/29/sqlite-utils/</id><summary type="html">
+    
+        &lt;p&gt;&lt;strong&gt;Release:&lt;/strong&gt; &lt;a href="https://github.com/simonw/sqlite-utils/releases/tag/4.2.2"&gt;sqlite-utils 4.2.2&lt;/a&gt;&lt;/p&gt;
+        &lt;p&gt;A pretty sizable bugfix release for &lt;a href="https://sqlite-utils.datasette.io/"&gt;sqlite-utils&lt;/a&gt;, featuring contributions from Sanidhya Saluja, Caldera, Ilya Khalafi, Syed Ahnaf Raza, Pengyi Peng, Agustin Saiz, Yewan Moon, Zihan Dai, Tanbir Hossain Ramim, Peter Olkhovets, and LucioLiu.&lt;/p&gt;
+    
+    
+        &lt;p&gt;Tags: &lt;a href="https://simonwillison.net/tags/sqlite-utils"&gt;sqlite-utils&lt;/a&gt;, &lt;a href="https://simonwillison.net/tags/sqlite"&gt;sqlite&lt;/a&gt;&lt;/p&gt;
+    
+
+</summary><category term="sqlite-utils"/><category term="sqlite"/></entry></feed>

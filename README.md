@@ -1,8 +1,9 @@
 # AiNews
 
 AiNews is a macOS menu bar app that shows what matters in AI right now: the most upvoted
-papers, posts from the big AI companies and the AI stories that do well on Hacker News, plus
-the repositories trending on GitHub. You pin what you want to keep; everything else clears
+papers, posts from the big AI companies and research labs, AI coverage from the tech press,
+analysis newsletters and the AI stories that do well on Hacker News and Lobsters, plus the
+repositories trending on GitHub. You pin what you want to keep; everything else clears
 itself after 30 days.
 
 <p>
@@ -64,10 +65,15 @@ menu turns sources on and off and has Launch at login.
 | OpenAI, Google DeepMind, Google AI, Mistral, Hugging Face, NVIDIA | company posts | RSS |
 | Anthropic | company posts | sitemap and article pages |
 | Meta AI | company posts | blog page |
+| Google Research, Microsoft Research, Apple ML Research | lab posts | RSS |
+| The Verge, TechCrunch, Ars Technica, MIT Technology Review, The Decoder | AI coverage from the tech press | RSS and Atom |
+| Simon Willison, Latent Space, Import AI | analysis and newsletters | RSS and Atom |
 | Hacker News | AI stories with 200 points or more | Algolia API |
+| Lobsters | stories tagged `ai` | RSS |
 | GitHub trending | all trending repositories, daily, weekly and monthly | trending pages |
 
-Each source can be turned off in the gear menu; a source that is off gets no requests.
+Each source can be turned off in the gear menu, where they are grouped as Companies, Labs,
+Media, Analysis and Community; a source that is off gets no requests.
 
 ## Privacy
 

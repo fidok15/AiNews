@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Lobsters: ai - Developing artificial intelligence, machine learning, LLMs.</title>
+    <link>https://lobste.rs/</link>
+    <atom:link href="https://lobste.rs/t/ai.rss" rel="self"/>
+    <description>ai - Developing artificial intelligence, machine learning, LLMs.</description>
+    <pubDate>Sun, 29 Nov 2026 12:42:55 -0600</pubDate>
+    <ttl>120</ttl>
+    <item>
+      <title>The Agent Use of Agent Beings: Agent Cybernetics Is the Missing Science of Foundation Agents</title>
+      <link>https://arxiv.org/html/2605.10754</link>
+      <guid>https://lobste.rs/s/4mt9fz</guid>
+      <author>arxiv.org via saulshanabrook</author>
+      <pubDate>Sun, 29 Nov 2026 12:42:55 -0600</pubDate>
+      <comments>https://lobste.rs/s/4mt9fz/agent_use_agent_beings_agent_cybernetics</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/4mt9fz/agent_use_agent_beings_agent_cybernetics"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>ai</category>
+    </item>
+    <item>
+      <title>The need for a formally verifiable mainstream programming language</title>
+      <link>https://blainehansen.me/post/mainstream-verifiable-language/</link>
+      <guid>https://lobste.rs/s/byfdgn</guid>
+      <author>blainehansen.me via florianhartung</author>
+      <pubDate>Thu, 26 Nov 2026 14:06:50 -0600</pubDate>
+      <comments>https://lobste.rs/s/byfdgn/need_for_formally_verifiable_mainstream</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/byfdgn/need_for_formally_verifiable_mainstream"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>formalmethods</category>
+      <category>ai</category>
+      <category>plt</category>
+      <category>building-ai-tooling</category>
+    </item>
+    <item>
+      <title>Matrix Multiplication is Θ(n^2.25)</title>
+      <link>https://raw.githubusercontent.com/openai/math/main/preprints/The-matrix-multiplication-exponent-is-nine-fourths-November-24-2026/paper.pdf</link>
+      <guid>https://lobste.rs/s/kn0pmh</guid>
+      <author>raw.githubusercontent.com via kchanqvq</author>
+      <pubDate>Tue, 24 Nov 2026 21:15:59 -0600</pubDate>
+      <comments>https://lobste.rs/s/kn0pmh/matrix_multiplication_is_n_2_25</comments>
+      <description>&lt;p&gt;&lt;a href="https://lobste.rs/s/kn0pmh/matrix_multiplication_is_n_2_25"&gt;Comments&lt;/a&gt;&lt;/p&gt;</description>
+      <category>pdf</category>
+      <category>math</category>
+      <category>ai</category>
+    </item>
+  </channel>
+</rss>

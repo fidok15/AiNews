@@ -30,7 +30,7 @@ public enum Canonical {
     }
 
     /// Links kept in `extra` that the app opens.
-    static let linkKeys = ["hn_url", "hf_url", "github_url"]
+    static let linkKeys = ["hn_url", "lobsters_url", "hf_url", "github_url"]
 
     /// True only for an http or https URL with a host. Every URL from a source is remote
     /// text: a `file:`, `smb:` or app scheme must never be stored or opened.

@@ -196,6 +196,7 @@ private actor Recorder: HTTPClient {
         let adapter = FakeAdapter(source: "openai") { _, _ in
             var story = news("Story", url: "https://example.com/story", source: "openai")
             story.extra["hn_url"] = "x-myapp://run"
+            story.extra["lobsters_url"] = "file:///etc/passwd"
             return FetchResult(items: [
                 news("Local file", url: "file:///Applications/Calculator.app", source: "openai"),
                 news("Share", url: "smb://server/share", source: "openai"),
@@ -206,5 +207,6 @@ private actor Recorder: HTTPClient {
         let stored = try await store.items(since: .distantPast)
         #expect(stored.map(\.url) == ["https://example.com/story"])
         #expect(stored.first?.extra["hn_url"] == nil)
+        #expect(stored.first?.extra["lobsters_url"] == nil)
     }
 }

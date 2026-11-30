@@ -1,7 +1,8 @@
 # AiNews
 
 macOS menu bar app that shows what is currently important in AI: breakthrough
-papers and announcements from the big AI companies, plus the repositories
+papers, announcements from the big AI companies and labs, AI coverage from the
+tech press, analysis newsletters and community discussion, plus the repositories
 trending on GitHub (all of them, not only AI). The user pins interesting
 items; everything else is a self-cleaning cache.
 
@@ -85,6 +86,11 @@ A Hacker News story is `kind = .news` with `score` = points and in `extra`:
 `hn_url` (the discussion), `hn_points`, `hn_comments`, `hn_author`. The keys
 carry the community's prefix so they can sit on a row that a company source
 owns (Dedupe rule 1) and a second community could add its own next to them.
+
+A Lobsters story is `kind = .news` with no `score` (the feed has none) and in
+`extra` only `lobsters_url`, the discussion from the feed's `<comments>`. Its
+description is only a link to that discussion, so it has no `summary`. The
+communities are listed in `Item.communities`.
 
 A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
 most 3 keys of `Topic` separated by commas, most specific first, or an empty
@@ -181,10 +187,12 @@ repositories, see "Trending is a snapshot" below.
    stamp items at midnight UTC.
 2. **Upsert.** `ON CONFLICT(url) DO UPDATE` refreshes `score`, `fetched_at`
    and `extra` only. It never touches `saved` or `cluster_id`. For news the
-   refresh merges instead of replacing, because a company and a community can
+   refresh merges instead of replacing, because a publisher and a community can
    store the same url (Dedupe rule 1): `extra` is merged key by key
    (`json_patch`), a missing score does not erase a stored one, and the
    publisher's source, title, summary and date replace a community post's.
+   Which side is the community goes by source (`Item.communities`), not by
+   score, because Lobsters has none; only a news item takes a row over.
    Papers and repositories keep the plain replace, except that a paper keeps
    `arxiv_categories` and `topics`, which the refresh owns and the adapter
    does not return.
@@ -249,6 +257,18 @@ constants in one place (`Constants`).
 | Mistral | RSS `mistral.ai/rss.xml` | served as `text/plain` |
 | Hugging Face blog | RSS `huggingface.co/blog/feed.xml` | |
 | NVIDIA | RSS `blogs.nvidia.com/feed/` | |
+| Google Research | RSS `research.google/blog/rss/` | Labs; about 100 items, a year deep; `Last-Modified` only; the description is the post's first category ("Generative AI"), not a summary |
+| Microsoft Research | RSS `microsoft.com/en-us/research/feed/` | Labs; WordPress; 10 items, blog posts and podcasts |
+| Apple ML Research | RSS `machinelearning.apple.com/rss.xml` | Labs; 10 items, dates at midnight UTC; served as `text/xml` |
+| The Verge AI | Atom `theverge.com/rss/ai-artificial-intelligence/index.xml` | Media; 10 entries, about 5 days; dates with a UTC offset; `ETag` only |
+| TechCrunch AI | RSS `techcrunch.com/category/artificial-intelligence/feed/` | Media; WordPress; 20 items, about 6 days |
+| Ars Technica AI | RSS `arstechnica.com/ai/feed/` | Media; WordPress; 20 items, about 2 weeks |
+| MIT Technology Review AI | RSS `technologyreview.com/topic/artificial-intelligence/feed` | Media; WordPress; 10 items, about 2 weeks |
+| The Decoder | RSS `the-decoder.com/feed/` | Media; WordPress; 10 items, about 2 days |
+| Simon Willison | Atom `simonwillison.net/atom/everything/` | Analysis; 30 entries, about 11 days, including link posts, quotes and release notes; `Last-Modified` only |
+| Latent Space | RSS `www.latent.space/feed` | Analysis; Substack; 20 items, includes the daily "[AINews]" digest; no `ETag` |
+| Import AI | RSS `importai.substack.com/feed` | Analysis; Substack; weekly; `ETag` only |
+| Lobsters | RSS `lobste.rs/t/ai.rss` | Community; the `ai` tag, 25 stories, about 5 weeks; `<link>` is the article and `<comments>` the discussion; no score, so no threshold |
 | Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
 | GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
 | Hacker News | JSON `hn.algolia.com/api/v1/search_by_date` | official Algolia API; stories of all of tech, so the search is the AI filter: one OR query (`optionalWords`) over the terms in `HackerNewsAdapter.terms`, title only, whole words (`queryType=prefixNone`), no typo tolerance, `points>=200`; the adapter repeats the title check; about 160 stories per 30 days, roughly 40% of them opinion and Show HN rather than news; no validators |
@@ -262,7 +282,7 @@ Not sources: X and Instagram cannot be read without a paid API or breaking
 their terms. Reddit refuses unauthenticated clients (checked 2026-11-27:
 `top.json` answers `403`, old.reddit.com redirects to the login page, `.rss`
 answers `404`); it would need an OAuth app on the user's own account. Hacker
-News stands in for all three as the community source.
+News and Lobsters stand in for all three as the community sources.
 
 ## Being a polite, cheap client
 
@@ -293,12 +313,14 @@ Duplicates are grouped, never deleted.
 
 1. **Canonical key (exact).** Papers: `arxiv_id`. News: normalised URL (lower
    case host, no `utm_*` or other tracking params, no fragment, no trailing
-   slash). A Hacker News story that links to an article a company source
-   stores has the same key, so both are one row: the company's (its source,
-   title, summary, date) with the community's `score` and `hn_*` keys
-   attached. The upsert does this (Storage rule 2), in either arrival order,
-   and a later fetch of one side never wipes the other's fields. A story
-   whose link no company source stores stays a `hackernews` row.
+   slash). A Hacker News or Lobsters story that links to an article another
+   source stores has the same key, so both are one row: the publisher's (its
+   source, title, summary, date) with the community's `score` and `hn_*` or
+   `lobsters_*` keys attached. The upsert does this (Storage rule 2), in either
+   arrival order, and a later fetch of one side never wipes the other's
+   fields. A story whose link no other source stores stays a `hackernews` or
+   `lobsters` row; when both communities link it, the first one keeps the row
+   and the other's keys are added.
 2. **Title similarity (fuzzy).** Normalise (lower case, strip punctuation and
    filler such as "introducing", "announcing"), then token Jaccard. Compare
    only items published within 3 days of each other. Matches share a
@@ -315,7 +337,7 @@ shown to miss real duplicates.
 
 - Every URL from a source is remote text. `Canonical.items`, which every fetch
   passes through in the refresh, drops an item whose url is not http or https
-  with a host, and drops `hn_url`, `hf_url` or `github_url` when it is not one.
+  with a host, and drops `hn_url`, `lobsters_url`, `hf_url` or `github_url` when it is not one.
   The app opens links only through `AppModel.openWeb`, which checks the same
   rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown.
 - Keep it small: no abstraction with one implementation beyond the two
@@ -445,8 +467,11 @@ and Increase Contrast change that glass in the system, not in this code.
    (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
    lists every source as a checkmark item (a `Toggle`) with the outcome of the
-   last refresh, or "off", then Launch at login (bundle only), Refresh and
-   Quit AiNews. Turning a source on
+   last refresh, or "off", in sections with headers: Companies, Labs, Media,
+   Analysis, Community (Hacker News, Lobsters, Hugging Face Papers, GitHub);
+   then Launch at login (bundle only), Refresh and Quit AiNews. A source's
+   display name and its section sit together in `Sources.all` (`Kinds.swift`).
+   Turning a source on
    refreshes; turning it off only reloads the lists. A source that is off does
    not count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off" and the lists say where
@@ -469,9 +494,12 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
 
 - News: a source chip (one tint per source, `Tint` in `Theme.swift`; Hacker
   News is orange), the age, and "N sources" for a cluster. A story with a
-  discussion gets an indented line under it (connector, orange triangle,
-  points, comments, arrow) that opens the discussion. A Hacker News row
-  carries its points and comments in the facts line instead.
+  discussion gets an indented line under it (connector, the community's
+  triangle, points, comments, arrow) that opens the discussion
+  (`Item.discussion`; Hacker News first when both communities link it). A
+  Lobsters discussion has no numbers and reads "Discussed on Lobsters". A
+  community's own row carries its points and comments in the facts line
+  instead, or "Discussion" for Lobsters.
 - Papers: the rank in the period at the left, the upvotes in a chip, then
   first author "and N others", age, GitHub stars. Under that, on a line of
   their own, the paper's topic chips (`Item.topics`, at most three; a paper
@@ -503,7 +531,7 @@ opening the popover plays one staggered entrance (`Entrance`).
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
 (state, store and refresh wiring, source status, pinning, topic filter,
-keyboard), `Kinds.swift`, `DemoData.swift`,
+keyboard), `Kinds.swift` (source names and sections, discussions), `DemoData.swift`,
 `Snapshot.swift`, `App.swift` (status item, popover, `--inspect`).
 
 Rules:
