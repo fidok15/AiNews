@@ -29,7 +29,8 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     `ainews list papers [period] [label]` (a label key such as `audio`),
     `ainews list saved` (in the app's three sections, each headed with its count),
     `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
-    skips the sources turned off in the app and lists them as off.
+    skips the sources turned off in the app and lists them as off; while it runs it
+    names each source as it finishes on stderr, so stdout stays the summary.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
 
@@ -323,7 +324,11 @@ News and Lobsters stand in for all three as the community sources.
 - A source the user turned off is not requested at all (`disabled_sources`).
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes.
-- One failing source must not fail the refresh: log it and continue.
+- One failing source must not fail the refresh: log it and continue. Every source
+  error, and the arXiv lookup's, passes through `Refresh.reason`: one plain line, no
+  NSError dump or URL; the summary adds "; the next refresh retries". A source that answered but
+  has nothing in the window has `windowCount` 0 in its `RefreshSummary` entry, and its
+  `outcome` reads "no posts in the last 30 days" instead of looking healthy.
 - Send a plain browser-like `User-Agent`. Never put the user's name, email or
   any personal detail into a request.
 

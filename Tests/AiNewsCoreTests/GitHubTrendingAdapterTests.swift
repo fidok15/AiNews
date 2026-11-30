@@ -156,7 +156,7 @@ private final class Clock: @unchecked Sendable {
             _ = try await GitHubTrendingAdapter().fetch(since: .distantPast, http: http, state: nil)
             Issue.record("expected an error")
         } catch {
-            #expect("\(error)" == "github_trending: no repositories found on the weekly page; its layout probably changed")
+            #expect("\(error)" == "no repositories found on the weekly page; its layout probably changed")
         }
     }
 
@@ -203,7 +203,7 @@ private final class Clock: @unchecked Sendable {
             let titles = { (period: Period) in try await store.repos(period: period, now: clock.now).map(\.title) }
 
             let first = try await Refresh.run(store: store, http: http, adapters: [adapter], now: clock.now)
-            #expect(first == RefreshSummary(sources: [.init(source: "github_trending", itemCount: 8, error: nil)], removed: 0))
+            #expect(first == RefreshSummary(sources: [.init(source: "github_trending", itemCount: 8, error: nil, windowCount: 8)], removed: 0))
             // Ranked by stars gained in the period, not by total stars.
             #expect(try await titles(.daily) == [
                 "elementalsouls/Claude-BugHunter", "obra/superpowers", "mvanhorn/last30days-skill", "google-labs-code/stitch-skills",
@@ -228,7 +228,7 @@ private final class Clock: @unchecked Sendable {
             clock.now = now.addingTimeInterval(hour)
             await http.clearRequests()
             let second = try await Refresh.run(store: store, http: http, adapters: [adapter], now: clock.now)
-            #expect(second == RefreshSummary(sources: [.init(source: "github_trending", itemCount: 0, error: nil)], removed: 0))
+            #expect(second == RefreshSummary(sources: [.init(source: "github_trending", itemCount: 0, error: nil, windowCount: 8)], removed: 0))
             #expect(await http.requests.count == 3)
             #expect(try await titles(.daily).count == 4)
             #expect(try await titles(.monthly).count == 5)
@@ -240,7 +240,7 @@ private final class Clock: @unchecked Sendable {
             let third = try await Refresh.run(store: store, http: http, adapters: [adapter], now: clock.now)
             // 3 new repositories, 10 on the pages now. Only obra/superpowers left every page,
             // and it is saved; the other three old daily ones are on another page too.
-            #expect(third.sources == [.init(source: "github_trending", itemCount: 10, error: nil)])
+            #expect(third.sources == [.init(source: "github_trending", itemCount: 10, error: nil, windowCount: 11)])
             #expect(third.removed == 0)
             #expect(try await titles(.daily) == ["greenshot/greenshot", "github/advisory-database", "ed-donner/undercover"])
             // Still on their other pages, with fresh numbers and without the daily key.

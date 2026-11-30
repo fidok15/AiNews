@@ -19,11 +19,11 @@ public struct MetaAIAdapter: SourceAdapter {
             return FetchResult(items: [], etag: state?.etag, lastModified: state?.lastModified)
         }
         guard listing.status == 200 else {
-            throw ScrapeError("meta_ai: blog listing returned HTTP \(listing.status)")
+            throw ScrapeError("the blog listing answered HTTP \(listing.status)")
         }
         let posts = Self.posts(html: String(decoding: listing.body, as: UTF8.self))
         guard !posts.isEmpty else {
-            throw ScrapeError("meta_ai: no posts found in the blog listing; its layout probably changed")
+            throw ScrapeError("the blog listing has no posts; its layout probably changed")
         }
         let now = Date()
         let items = posts.filter { $0.publishedAt >= since }.map { post in

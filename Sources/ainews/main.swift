@@ -1,5 +1,9 @@
 import AiNewsCore
 import Foundation
+import Synchronization
+
+// AINEWS_DB points the CLI at another database file, for trying things out.
+let databasePath = ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.defaultPath
 
 let help = """
     AiNews \(Constants.version): a menu bar app with what is important in AI right now:
@@ -26,8 +30,8 @@ let help = """
       period: daily, weekly (default) or monthly
       label:  \(Topic.allCases.map(\.rawValue).joined(separator: " "))
 
-    Data: \(Store.defaultPath)
-    Set AINEWS_DB to use another database file.
+    Data: \(databasePath)
+    Set AINEWS_DB to use another database file\(databasePath == Store.defaultPath ? "" : " (it is set now)").
     """
 
 /// What went wrong, with the help after it, on stderr; exit code 1.
@@ -92,19 +96,27 @@ do {
         break
     }
 
-    // AINEWS_DB points the CLI at another database file, for trying things out.
-    let store = try Store(path: ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.defaultPath)
+    let store = try Store(path: databasePath)
 
     switch (args.first, args.dropFirst().first, args.count) {
     case ("refresh", nil, 1):
         // Adapters are registered in Sources/AiNewsCore/SourceAdapter.swift (`Adapters.all`).
-        let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all)
-        for result in summary.sources {
-            print("\(result.source): \(result.itemCount.map { "\($0) items" } ?? "failed: \(result.error ?? "")")")
+        // A first refresh takes about a minute: progress on stderr as each source answers,
+        // so stdout stays the summary below.
+        let off = try await store.disabledSources()
+        let pending = Mutex(Adapters.all.count { !off.contains($0.source) })
+        let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all) { source in
+            var line = "\(source.source) \(source.error == nil ? "done" : "failed")\n"
+            // The arXiv lookup after the last source can take a few more seconds.
+            if pending.withLock({ $0 -= 1; return $0 }) == 0, !off.contains(HFPapersAdapter().source) {
+                line += "arxiv categories...\n"
+            }
+            FileHandle.standardError.write(Data(line.utf8))
         }
+        for result in summary.sources { print("\(result.source): \(result.outcome)") }
         for source in try await store.disabledSources().sorted() { print("\(source): off") }
         print("removed \(summary.removed) old items")
-        if let error = summary.categoriesError { print("arxiv categories: failed: \(error)") }
+        if let error = summary.categoriesError { print("arxiv categories: \(error)") }
     case ("list", "papers"?, 2...4):
         // A period and a label, each optional. A label is a key: `ainews list papers monthly audio`.
         var period = Period.weekly
@@ -114,8 +126,11 @@ do {
                 period = given
             } else if topic == nil, let given = Topic(rawValue: arg) {
                 topic = given
-            } else {
+            } else if index == 0 {
                 usage("\(arg) is not a period or a label")
+            } else {
+                // The help lists the labels.
+                usage("unknown label: \(arg)")
             }
         }
         try await show(store.papers(period: period, topics: Set([topic].compactMap { $0 })), store: store)
@@ -150,5 +165,5 @@ do {
         usage("unknown command: \(args.joined(separator: " "))")
     }
 } catch {
-    fail("ainews: \(error)")
+    fail("ainews: \(Refresh.reason(error))")
 }

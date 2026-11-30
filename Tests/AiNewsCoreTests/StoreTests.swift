@@ -155,7 +155,7 @@ private func paper(_ key: String, daysAgo: Int, score: Int?) -> Item {
     try await withStore { store in
         #expect(Constants.paperListLimit == 30)
         #expect(try await store.papers(period: .daily, now: now).isEmpty)
-        try await store.upsert((1...32).map { paper("p\($0)", daysAgo: 1, score: $0) })
+        try await store.upsert((1...32).map { (n: Int) in paper("p\(n)", daysAgo: 1, score: n) })
         for period in Period.allCases {
             #expect(try await store.papers(period: period, now: now).map(\.score) == Array((3...32).reversed()))
         }

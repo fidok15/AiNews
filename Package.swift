@@ -24,6 +24,8 @@ let package = Package(
         .testTarget(
             name: "AiNewsCoreTests",
             dependencies: ["AiNewsCore"],
+            // The tests read their fixtures from the source tree by #filePath, not as resources.
+            exclude: ["Fixtures"],
             // Command Line Tools ship the Swift Testing macro plugin outside the default
             // plugin path; without this `swift test` cannot expand @Test and #expect.
             swiftSettings: [.unsafeFlags([

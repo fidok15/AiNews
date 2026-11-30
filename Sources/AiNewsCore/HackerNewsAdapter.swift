@@ -41,11 +41,11 @@ public struct HackerNewsAdapter: SourceAdapter {
             return FetchResult(items: [], etag: state?.etag, lastModified: state?.lastModified)
         }
         guard response.status == 200 else {
-            throw ScrapeError("hackernews: search returned HTTP \(response.status)")
+            throw ScrapeError("the search answered HTTP \(response.status)")
         }
         guard let hits = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["hits"]
             as? [[String: Any]]
-        else { throw ScrapeError("hackernews: search response has no hits; the API probably changed") }
+        else { throw ScrapeError("the search answer has no hits; the API probably changed") }
 
         // The server already applied the window, the threshold and the terms; they are
         // checked again here so a change in how Algolia matches cannot let noise in.
