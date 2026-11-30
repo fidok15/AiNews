@@ -3,10 +3,10 @@
 // AppIcon.icns with iconutil. Nothing is downloaded: the symbol comes from the system.
 //
 //   swift scripts/icon.swift <dir>.iconset
+//   swift scripts/icon.swift docs/icon.png      one 256 pixel PNG, the logo in README.md
 import AppKit
 
-let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let target = URL(fileURLWithPath: CommandLine.arguments[1])
 
 func png(pixels: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
@@ -29,6 +29,12 @@ func png(pixels: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
+if target.pathExtension == "png" {
+    try png(pixels: 256).write(to: target)
+    exit(0)
+}
+let folder = target
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 for points in [16, 32, 128, 256, 512] {
     try png(pixels: points).write(to: folder.appending(path: "icon_\(points)x\(points).png"))
     try png(pixels: points * 2).write(to: folder.appending(path: "icon_\(points)x\(points)@2x.png"))

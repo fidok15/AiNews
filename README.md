@@ -1,4 +1,4 @@
-# AiNews
+# <img src="docs/icon.png" width="64" height="64" alt=""> AiNews
 
 AiNews is a macOS menu bar app that shows what matters in AI right now: the most upvoted
 papers, posts from the big AI companies and research labs, AI coverage from the tech press,

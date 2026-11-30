@@ -57,7 +57,8 @@ struct Theme: Equatable, Sendable {
     func chipText(_ tint: Hex) -> Hex { tint.under(ink, chipInk) }
 }
 
-/// One tint per source, the same everywhere it appears. Hacker News is orange.
+/// One tint per source, the same everywhere it appears. Hacker News is orange. A
+/// language chip is `neutral` with the language's own colour in a dot.
 enum Tint {
     static let neutral: Hex = 0x8E8E93
     static let hackerNews: Hex = 0xF26522
@@ -73,18 +74,15 @@ enum Tint {
         "lobsters": 0xC2362B,
     ]
 
-    private static let languages: [String: Hex] = [
-        "Python": 0x3572A5, "Rust": 0xDEA584, "Go": 0x00ADD8, "TypeScript": 0x3178C6, "JavaScript": 0xD9C63A,
-        "Swift": 0xF05138, "C++": 0xF34B7D, "Zig": 0xEC915C, "Kotlin": 0xA97BFF, "Java": 0xB07219,
-    ]
-
     static func source(_ source: String) -> Hex { sources[source] ?? neutral }
-    static func language(_ language: String) -> Hex { languages[language] ?? neutral }
+    /// A language's GitHub colour (`Languages`), drawn as the dot before its name. The
+    /// chip around the name is `neutral`, so the lettering never depends on the colour.
+    static func language(_ language: String) -> Hex { Languages.colors[language] ?? neutral }
 
     /// A topic keeps one tint, picked from the key itself so new topics need no entry here.
     private static let topics: [Hex] = [0x5B6CF0, 0x19A37F, 0xE5484D, 0xD9A400, 0x9B6BE8, 0x1E9BF0, 0xC8704F]
     static func topic(_ key: String) -> Hex { topics[key.unicodeScalars.reduce(0) { $0 + Int($1.value) } % topics.count] }
-    static var all: [Hex] { Array(sources.values) + Array(languages.values) + topics + [neutral] }
+    static var all: [Hex] { Array(sources.values) + topics + [neutral] }
 }
 
 private struct ThemeKey: EnvironmentKey {
