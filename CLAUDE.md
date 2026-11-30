@@ -483,6 +483,8 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
   `CFBundleIconFile` `AppIcon`. `Contents/Resources/AppIcon.icns` is drawn at build
   time by `scripts/icon.swift` (the `brain` symbol, white, on a blue rounded square)
   and packed with `iconutil`; nothing is downloaded.
+  The same script with a `.png` path (`swift scripts/icon.swift docs/icon.png`) writes
+  the 256 pixel logo beside the title in README.md; run it again after the icon changes.
   `~/.local/bin/ainews` is a symlink to the `ainews` in the bundle; `ainews`
   resolves its own path and is "bundled" when it sits in
   `<x>.app/Contents/MacOS`. arm64 only: macOS 27 does not run on Intel.
