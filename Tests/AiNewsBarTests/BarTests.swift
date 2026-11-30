@@ -621,10 +621,15 @@ private actor Answers: HTTPClient {
     while !model.refreshing { await Task.yield() }
     try await Task.sleep(for: .seconds(1.5))
     #expect(model.refreshing)
+    // Said, not silent: the status and the menu bar icon's menu both name the wait.
+    #expect(model.waitingForOtherRefresh)
+    #expect(model.statusText == "Waiting for another refresh")
+    let refresh = AppDelegate.menu(model, bundled: false, now: Date(), target: nil).items[1]
+    #expect(!refresh.isEnabled && refresh.subtitle == "Waiting for another refresh to finish")
     releaseNow.yield()
     _ = try await cli.value
     await app.value
-    #expect(!model.refreshing)
+    #expect(!model.refreshing && !model.waitingForOtherRefresh)
     #expect(model.errorText == nil)
     #expect(await http.urls.isEmpty)
 }
@@ -636,4 +641,83 @@ private struct Gate: SourceAdapter {
         await wait()
         return FetchResult(items: [])
     }
+}
+
+/// The menu bar icon's right-click menu is built from the model's state: the data's refresh
+/// and the app's update are two items, and the refresh says when it runs and when it last ran.
+@MainActor @Test func theRightClickMenuFollowsTheModel() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let now = Date()
+    func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+
+    let idle = AppDelegate.menu(model, bundled: true, now: now, target: nil)
+    #expect(titles(idle) == ["AiNews \(Constants.version)", "Refresh news, papers and repositories",
+                             "Check for app updates", "Settings…", "-", "Quit AiNews"])
+    #expect(idle.items.map(\.isEnabled) == [false, true, true, true, false, true])
+    #expect(idle.items[1].subtitle == model.updatedText(now: now))
+    #expect(idle.items[3].keyEquivalent == "," && idle.items[3].keyEquivalentModifierMask == .command)
+    // Outside a bundle there is no app to update.
+    #expect(!titles(AppDelegate.menu(model, bundled: false, now: now, target: nil)).contains("Check for app updates"))
+
+    model.checkingForUpdates = true
+    let checking = AppDelegate.menu(model, bundled: true, now: now, target: nil).items[2]
+    #expect(checking.title == "Checking for app updates…" && !checking.isEnabled)
+    model.checkingForUpdates = false
+
+    let running = Task { await model.refresh() }
+    while !model.refreshing { await Task.yield() }
+    let refresh = AppDelegate.menu(model, bundled: true, now: now, target: nil).items[1]
+    #expect(refresh.title == "Refreshing news, papers and repositories…" && !refresh.isEnabled)
+    #expect(refresh.subtitle == "Updating")
+    await running.value
+    #expect(AppDelegate.menu(model, bundled: true, now: now, target: nil).items[1].isEnabled)
+}
+
+/// A refresh from the menu that no source answers leaves the popover's text for the alert,
+/// and the refresh item says nothing was updated.
+@MainActor @Test func aFailedRefreshLeavesItsTextForTheMenu() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(demo: false, path: directory.appending(path: "ainews.sqlite").path)
+    model.frozenTime = 1000
+    await model.start()
+    model.http = Answers()
+    await model.refresh()
+    #expect(model.errorText == "No source answered. Check the connection, then try Refresh again.")
+    #expect(AppDelegate.menu(model, bundled: false, now: Date(), target: nil).items[1].subtitle == "Not updated yet")
+}
+
+/// The settings window and the gear and topic menus switch through the same bindings, so a
+/// change in one is the store's and shows in the others.
+@MainActor @Test func settingsBindingsWriteTheSameState() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    func settle(_ done: () -> Bool) async {
+        for _ in 0..<300 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    let labs = model.sources(in: .labs)
+    let section = model.enabled(labs, name: "Labs")
+    #expect(section.wrappedValue)
+    section.wrappedValue = false
+    await settle { model.sources(in: .labs).allSatisfy { !$0.enabled } }
+    #expect(Set(try await store.disabledSources()) == Set(labs.map(\.id)))
+    #expect(!section.wrappedValue)
+    // One source of the section is its own switch, read from the same lines.
+    let one = try #require(labs.first)
+    #expect(!model.enabled([one], name: one.name).wrappedValue)
+
+    let topic = try #require(Topic.allCases.first)
+    let tick = model.shown(topic)
+    tick.wrappedValue = true
+    await settle { model.topics == [topic] }
+    #expect(try await store.shownTopics() == [topic])
+    #expect(tick.wrappedValue)
+    tick.wrappedValue = false
+    await settle { model.topics.isEmpty }
+    #expect(try await store.shownTopics().isEmpty)
 }

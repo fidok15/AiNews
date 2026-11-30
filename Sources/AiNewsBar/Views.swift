@@ -147,6 +147,7 @@ extension AppModel {
     }
 
     var statusText: String {
+        if waitingForOtherRefresh { return "Waiting for another refresh" }
         if refreshing { return demo ? "Refreshing" : "Checking \(enabledSources.count) sources" }
         if enabledSources.isEmpty { return "All sources off" }
         let failed = failedSources.count
@@ -154,13 +155,16 @@ extension AppModel {
         return lastUpdated == nil ? "Not refreshed yet" : "All sources online"
     }
 
-    func statusLine(_ source: SourceLine) -> String {
-        if !source.enabled { return "\(source.name): off" }
-        if let error = source.error { return "\(source.name): failed (\(error.prefix(70)))" }
+    func statusLine(_ source: SourceLine) -> String { "\(source.name): \(outcome(source))" }
+
+    /// The outcome of a source's last refresh, or "off".
+    func outcome(_ source: SourceLine) -> String {
+        if !source.enabled { return "off" }
+        if let error = source.error { return "failed (\(error.prefix(70)))" }
         // Answered, but nothing recent (Meta AI's blog at times): neither failed nor fresh.
-        if empty.contains(source.id) { return "\(source.name): no posts in the last \(Constants.windowDays) days" }
-        guard let fetched = source.lastFetch else { return "\(source.name): not fetched yet" }
-        return "\(source.name): fetched \(Fmt.ago(fetched, now: max(now, fetched)))"
+        if empty.contains(source.id) { return "no posts in the last \(Constants.windowDays) days" }
+        guard let fetched = source.lastFetch else { return "not fetched yet" }
+        return "fetched \(Fmt.ago(fetched, now: max(now, fetched)))"
     }
 }
 
@@ -194,6 +198,7 @@ struct StatusMenu: View {
             Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
         }
         Button("Refresh") { Task { await model.refresh() } }
+        Button("Settings…") { model.openSettings() }
         Button("Quit AiNews") { NSApplication.shared.terminate(nil) }
     }
 
@@ -205,18 +210,14 @@ struct StatusMenu: View {
 
     /// Turns a whole set off, or on when all of it is off. Turning on refreshes once.
     private func switchAll(_ lines: [SourceLine], name: String, title: String) -> some View {
-        let on = lines.contains(where: \.enabled)
-        return Button(on ? "Turn \(title) off" : "Turn \(title) on") {
-            Task { await model.setEnabled(!on, sources: lines.map(\.id), name: name) }
-        }
+        let on = model.enabled(lines, name: name)
+        return Button(on.wrappedValue ? "Turn \(title) off" : "Turn \(title) on") { on.wrappedValue.toggle() }
     }
 
     /// One source as a checkmark item, with the outcome of its last refresh.
     private func toggle(_ source: SourceLine, category: String? = nil) -> some View {
-        Toggle((category.map { "\($0): " } ?? "") + model.statusLine(source), isOn: Binding(
-            get: { source.enabled },
-            set: { on in Task { await model.setEnabled(on, source: source.id) } }
-        ))
+        Toggle((category.map { "\($0): " } ?? "") + model.statusLine(source),
+               isOn: model.enabled([source], name: source.name))
     }
 }
 
@@ -434,10 +435,7 @@ struct TopicFilter: View {
                     .disabled(ticked.isEmpty)
                 Divider()
                 ForEach(Topic.allCases, id: \.self) { topic in
-                    Toggle(topic.name, isOn: Binding(
-                        get: { model.topics.contains(topic) },
-                        set: { on in Task { await model.setTopic(topic, shown: on) } }
-                    ))
+                    Toggle(topic.name, isOn: model.shown(topic))
                 }
             } label: {
                 Label(
@@ -826,7 +824,7 @@ struct Footer: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(updated + " • Local SQLite • Built with SwiftUI").lineLimit(1)
+            Text(model.updatedText(now: model.now) + " • Local SQLite • Built with SwiftUI").lineLimit(1)
             Spacer(minLength: 4)
             if model.failedSources.isEmpty || model.refreshing {
                 status
@@ -850,11 +848,6 @@ struct Footer: View {
             Text(model.statusText).fixedSize()
             Circle().fill(model.statusColour).frame(width: 7, height: 7)
         }
-    }
-
-    private var updated: String {
-        guard let date = model.lastUpdated else { return "Not updated yet" }
-        return model.refreshing ? "Updating" : "Updated \(Fmt.ago(date, now: max(model.now, date)))"
     }
 }
 

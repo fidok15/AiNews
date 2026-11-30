@@ -511,14 +511,15 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
   `brew upgrade --cask ainews`) and when the bundle is not named `AiNews.app`
   (the installer would replace another path), else runs the bundle's own
   `install.sh` with `AINEWS_APPS` set to the folder the bundle is in.
-- Check for updates, in the menu bar icon's right-click menu (bundle only), runs the
+- Check for app updates, in the menu bar icon's right-click menu and in Settings (bundle
+  only; `model.checkingForUpdates` while it runs), runs the
   bundle's `ainews update` off the main thread, its output in a temporary file (not a pipe:
   the updater outlives the app it restarts). The result is an alert: already the newest
   version, "No update available" (exit 3, no release published), or the last line of the
   output (the installer's error, the Homebrew advice). On
   success the updater quits the app and starts the new one, which says "Updated to X" from
   the old version it finds in `UserDefaults` (`updateFrom`).
-- Launch at login: `SMAppService.mainApp`, one toggle in the gear menu, shown
+- Launch at login: `SMAppService.mainApp`, one toggle in the gear menu and in Settings, shown
   only when the app runs from a bundle.
 - Homebrew: `homebrew/Casks/ainews.rb` is a template; `scripts/release.sh`
   writes the filled-in `dist/ainews.rb`, which goes into a release and then
@@ -553,9 +554,24 @@ a release, see "Release and install") whose app delegate owns an
 `NSStatusItem` and an `NSPopover` that hosts `RootView`. The delegate sets the
 `.accessory` activation policy, which stands in for `LSUIElement` (no bundle,
 no Info.plist, no Dock icon; the bundle's Info.plist says `LSUIElement` too). A left click
-opens the popover. A right click (or control-click) on the menu bar icon opens a menu: the
-version as a disabled line, Check for updates (bundle only), a separator, Quit AiNews. Quit is
-also in the gear's menu. It is `NSPopover`
+opens the popover. A right click (or control-click) on the menu bar icon opens a menu
+(`AppDelegate.menu`, built from the model's state on each click): the version as a disabled
+line; "Refresh news, papers and repositories", the popover's refresh (`AppModel.refresh`)
+without opening the popover, disabled and "Refreshing …" while one runs, its subtitle
+"Updated 12m ago" (`AppModel.updatedText`, the footer's text) or "Waiting for another refresh
+to finish" while another process holds the refresh lock (`waitingForOtherRefresh`, which the
+status also says); a failure the popover would show at its top (`errorText`) comes as an alert
+when the popover is closed; "Check for app updates" (bundle only); "Settings…" (Command-comma);
+a separator; Quit AiNews. Refresh, Settings and Quit are also in the gear's menu.
+
+Settings (`Settings.swift`) is one standard window (a grouped `Form` of system controls in an
+`NSWindow`, made on first use and brought forward after, activated because the app is an
+accessory; closing it only hides it). It holds only settings the popover has, through the
+same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
+topic label), so a change in one shows in the other at once: General (Launch at login and
+Check for app updates, bundle only; the version; the database path with Show in Finder),
+Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
+with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
 (`--inspect`).
@@ -618,8 +634,8 @@ and Increase Contrast change that glass in the system, not in this code.
    Companies, Labs, Media, Analysis, Community (Hacker News, Lobsters), each
    with its state in its header, one item that turns the section off or on,
    and every source as a checkmark item (a `Toggle`) with the outcome of the
-   last refresh, or "off". Then Launch at login (bundle only), Refresh and
-   Quit AiNews. A source's display name and its section sit together in
+   last refresh, or "off". Then Launch at login (bundle only), Refresh,
+   Settings… and Quit AiNews. A source's display name and its section sit together in
    `Sources.all` (`Kinds.swift`). Every switch only writes `disabled_sources`
    (`AppModel.setEnabled(_:sources:name:)`), so a category or section that is
    off gets no requests. A source that answered the last refresh with nothing in the
@@ -718,7 +734,8 @@ Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 (state, store and refresh wiring, source status, pinning, topic filter,
 keyboard), `Kinds.swift` (source names and sections, discussions), `DemoData.swift`,
 `Snapshot.swift` (also `Wallpaper`, the painted backdrop), `Staging.swift` (`--stage`),
-`App.swift` (status item, popover, `--inspect`).
+`Settings.swift` (the settings window), `App.swift` (status item, popover, right-click menu,
+settings window, `--inspect`).
 
 Rules:
 

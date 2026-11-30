@@ -74,6 +74,14 @@ final class AppModel: ObservableObject {
     /// Every source, with the outcome of the last refresh.
     @Published private(set) var sources: [SourceLine] = []
     @Published private(set) var refreshing = false
+    /// Set while a refresh waits for another process's (`ainews refresh`, another copy).
+    @Published private(set) var waitingForOtherRefresh = false
+    /// Set by the app delegate while `ainews update` runs from the menu or Settings.
+    @Published var checkingForUpdates = false
+    /// Set by the app delegate: open the settings window, check for app updates (nil
+    /// outside a bundle, which cannot update itself).
+    var openSettings: () -> Void = {}
+    var checkForAppUpdates: (() -> Void)?
     @Published private(set) var developed = false
     @Published var errorText: String?
     @Published private(set) var isOpen = false
@@ -233,6 +241,27 @@ final class AppModel: ObservableObject {
     /// When any source that is on last answered.
     var lastUpdated: Date? { enabledSources.compactMap(\.lastFetch).max() }
     var failedSources: [SourceLine] { enabledSources.filter { $0.error != nil } }
+
+    /// "Updated 12m ago", in the footer and under Refresh in the menu bar icon's menu.
+    func updatedText(now: Date) -> String {
+        guard let date = lastUpdated else { return "Not updated yet" }
+        return refreshing ? "Updating" : "Updated \(Fmt.ago(date, now: max(now, date)))"
+    }
+
+    /// A switch for a set of sources: on while any of them is on; switched, all follow, and
+    /// turning on refreshes. The gear menu and the settings window share it, so both show
+    /// the same state.
+    func enabled(_ lines: [SourceLine], name: String) -> Binding<Bool> {
+        let ids = lines.map(\.id)
+        return Binding(get: { [self] in sources.contains { ids.contains($0.id) && $0.enabled } },
+                       set: { [self] on in Task { await setEnabled(on, sources: ids, name: name) } })
+    }
+
+    /// A topic label's tick, for the topic menu in Papers and the settings window.
+    func shown(_ topic: Topic) -> Binding<Bool> {
+        Binding(get: { [self] in topics.contains(topic) },
+                set: { [self] on in Task { await setTopic(topic, shown: on) } })
+    }
 
     /// Turns a source on or off for the app and the CLI alike. On fetches it right away
     /// (the days it missed, by its last fetch); off only takes its items out of the lists.
@@ -408,7 +437,9 @@ final class AppModel: ObservableObject {
         } catch is RefreshBusy {
             // The CLI is refreshing the same database: not an error. Stay in the running
             // state until it ends, then show what it stored.
+            waitingForOtherRefresh = true
             if let store { while Refresh.isRunning(store.path) { try? await Task.sleep(for: .seconds(1)) } }
+            waitingForOtherRefresh = false
         } catch {
             errorText = "Refresh did not finish (\(error)). Check the connection and try Refresh again."
         }
