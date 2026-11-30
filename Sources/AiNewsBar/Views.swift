@@ -12,16 +12,17 @@ struct RootView: View {
         // dividers or fills of our own. The ground is the popover's own Liquid Glass.
         ItemList()
             .safeAreaBar(edge: .top, spacing: 0) {
+                // No entrance here: the bars hold glass, which must be whole from the
+                // first frame (`HoldsGlass`). The popover opening is their entrance.
                 VStack(spacing: 10) {
-                    Header()
-                    TabBar()
+                    Header().modifier(HoldsGlass(name: "header"))
+                    TabBar().modifier(HoldsGlass(name: "tabs"))
                 }
                 .padding(.horizontal, Layout.margin)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
-                .modifier(Entrance(step: 0))
             }
-            .safeAreaBar(edge: .bottom, spacing: 0) { Footer().modifier(Entrance(step: 9)) }
+            .safeAreaBar(edge: .bottom, spacing: 0) { Footer().modifier(HoldsGlass(name: "footer")) }
             // Both bars carry plain text, which the hard style is for.
             .scrollEdgeEffectStyle(.hard, for: .vertical)
             .overlay(alignment: .bottom) {
@@ -48,8 +49,10 @@ struct RootView: View {
     }
 }
 
-/// Opening the popover: each part settles into place a beat after the one above it.
-/// Under Reduce Motion the parts only fade.
+/// Opening the popover: each row settles into place a beat after the one above it.
+/// Under Reduce Motion the rows only fade. Content only: glass never fades (see
+/// `HoldsGlass`), so the bars and their controls are whole from the first frame and the
+/// popover's own animation is their entrance.
 struct Entrance: ViewModifier {
     let step: Int
     @EnvironmentObject private var model: AppModel
@@ -60,6 +63,41 @@ struct Entrance: ViewModifier {
             .opacity(model.developed ? 1 : 0)
             .offset(y: model.developed || calm ? 0 : 10)
             .animation(!model.developed ? nil : calm ? Motion.fade : Motion.entrance(step: step), value: model.developed)
+            .environment(\.entering, true)
+    }
+}
+
+/// Marks a view that holds Liquid Glass (system glass buttons, pickers, bordered controls)
+/// or is a bar the system draws glass effects in. Glass at partial opacity, or before its
+/// backdrop is there, draws dark until it settles, so such a view must never be inside
+/// `Entrance` or fade. In debug builds it records the ones that are, for the test.
+struct HoldsGlass: ViewModifier {
+    let name: String
+    #if DEBUG
+    /// Each marked view laid out, by name, and whether it was inside `Entrance`.
+    static var seen: [String: Bool] = [:]
+    #endif
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        content.transformEnvironment(\.entering) { entering in
+            Self.seen[name] = (Self.seen[name] ?? false) || entering
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+private struct EnteringKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside `Entrance`.
+    var entering: Bool {
+        get { self[EnteringKey.self] }
+        set { self[EnteringKey.self] = newValue }
     }
 }
 
@@ -81,13 +119,15 @@ struct Header: View {
                 Picker("Period", selection: Binding(get: { model.period }, set: { model.select($0) })) {
                     ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .opacity(model.tab.hasPeriod ? 1 : 0)
+                // Shown or hidden at once, outside the tab change's animation: glass
+                // does not fade (`HoldsGlass`).
+                .animation(nil) { $0.opacity(model.tab.hasPeriod ? 1 : 0) }
                 .disabled(!model.tab.hasPeriod)
                 .accessibilityHidden(!model.tab.hasPeriod)
                 Picker("Show", selection: Binding(get: { model.savedKind }, set: { model.selectSaved($0) })) {
                     ForEach([Tab.saved, .news, .papers, .github]) { Text($0.savedTitle).tag($0) }
                 }
-                .opacity(model.tab.hasPeriod ? 0 : 1)
+                .animation(nil) { $0.opacity(model.tab.hasPeriod ? 0 : 1) }
                 .disabled(model.tab.hasPeriod)
                 .accessibilityHidden(model.tab.hasPeriod)
             }
@@ -352,7 +392,8 @@ struct ItemList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 4).id("top")
-                    if model.tab == .papers { TopicFilter().transition(.opacity) }
+                    // Its menu and button are system controls: they come and go without a fade.
+                    if model.tab == .papers { TopicFilter().modifier(HoldsGlass(name: "topics")).transition(.identity) }
                     ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                         Group {
                             switch line {
@@ -381,20 +422,26 @@ struct ItemList: View {
         .overlay {
             if lines.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: model.tab.symbol).font(.title.weight(.light))
-                    Text(model.emptyText).font(Face.body).multilineTextAlignment(.center)
+                    VStack(spacing: 12) {
+                        Image(systemName: model.tab.symbol).font(.title.weight(.light))
+                        Text(model.emptyText).font(Face.body).multilineTextAlignment(.center)
+                    }
+                    .modifier(Entrance(step: 2))
+                    .transition(.opacity)
+                    // A system button: outside the entrance and the fade (`HoldsGlass`).
                     if model.tabIsOff {
                         Button(model.turnOnLabel) {
                             let feeding = model.sources(feeding: model.tab)
                             Task { await model.setEnabled(true, sources: feeding.map(\.id), name: model.tab.title) }
                         }
                         .controlSize(.small)
+                        .modifier(HoldsGlass(name: "turn on"))
                     }
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 40)
-                .modifier(Entrance(step: 2))
-                .transition(.opacity)
+                // The text fades in through its own entrance; the button must not fade.
+                .transition(.identity)
             }
         }
     }

@@ -1047,3 +1047,23 @@ private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid
         }
     }
 }
+
+/// Liquid Glass does not fade: at partial opacity it draws dark until it settles, which
+/// showed as black controls while the popover opened. No view that holds glass may sit
+/// inside the entrance.
+@MainActor @Test(.serialized, arguments: [AiNewsBar.Tab.news, .papers, .saved]) func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: tab, period: .weekly)
+    HoldsGlass.seen = [:]
+    let host = NSHostingView(rootView: RootView().environmentObject(model))
+    host.frame = CGRect(origin: .zero, size: Layout.popover)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    // The marks were drawn, so the check is not empty.
+    #expect(["header", "tabs", "footer"].allSatisfy { HoldsGlass.seen[$0] != nil }, "\(HoldsGlass.seen)")
+    if tab == .papers { #expect(HoldsGlass.seen["topics"] != nil) }
+    #expect(HoldsGlass.seen.filter(\.value).isEmpty, "\(HoldsGlass.seen.filter(\.value).keys.sorted())")
+}

@@ -809,8 +809,21 @@ The rest is the app's: rows move, leave and arrive when the period, tab or
 topic changes, and numbers count (`Count`); rows highlight on hover and scale
 a little when pressed; a pin fills and tilts in with a spring, and unpinning
 is quicker; the dot pulses during a refresh and new rows slide in at the top;
-opening the popover plays one staggered entrance (`Entrance`), which belongs to
-that one open: closed or reopened before it starts, it does not play.
+opening the popover plays one staggered entrance (`Entrance`) of the rows and the
+empty state's text, which belongs to that one open: closed or reopened before it starts,
+it does not play.
+
+Glass never animates its opacity. Liquid Glass at partial opacity, or before its backdrop
+is there, draws dark until it settles: with the header bar inside `Entrance`, the switch,
+the tabs and the glass buttons opened black and turned normal once the popover had
+opened. So the bars (header with the period and Saved switches, tabs, footer) are whole
+from the first frame and the system popover's own animation is their entrance; the topic
+filter and the empty state's button (system controls) come and go with no fade
+(`.transition(.identity)`); the period and Saved switches swap with an unanimated opacity
+(`.animation(nil) { $0.opacity(...) }`), so the tab change's animation does not fade them.
+What may fade or move: rows, section headers, chips, text and symbols. A view that holds
+glass, or a bar, carries `HoldsGlass(name:)`; `glassIsNeverPartOfTheEntrance` fails when
+one of them sits inside `Entrance`. Its opacity and transitions are not checked by a test.
 
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Languages.swift` (GitHub's language colours), `Views.swift` (everything drawn), `Model.swift`
