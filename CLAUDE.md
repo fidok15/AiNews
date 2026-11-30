@@ -512,7 +512,8 @@ and Increase Contrast change that glass in the system, not in this code.
    source answered the last refresh, orange when some failed, also when the
    first refresh failed everywhere, grey before the first refresh, pulsing
    while one runs), the Daily / Weekly / Monthly switch
-   (a segmented `Picker`, default Weekly), then the gear and
+   (a segmented `Picker`, default Weekly; it and Saved's switch share one slot as
+   wide as the wider, so the title does not move with the tab), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
    reads in three levels, category, section, source. First the categories,
    the tabs that sources feed (`AppModel.sources(feeding:)`): News, a submenu
@@ -596,7 +597,10 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
 Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
 green and orange, a pinned pin is the system accent, the keyboard outline is
 the system focus colour (rules 10, 11). The only colours made here are the
-chips': a tint at 25% with lettering in the tint pulled towards the ink.
+chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
+near-black with its tint at 30% in dark) and is lettered in the tint pulled
+towards the ink, so what the glass shows behind it does not decide whether it
+can be read. One tint per source still tells the sources apart.
 
 Motion, all in `Motion` (`Theme.swift`). The system moves its own parts: the
 selection in both pickers, the press and hover of the glass buttons, the menu
@@ -618,9 +622,11 @@ Rules:
 
 - Use a system component or style before drawing anything, and follow the
   Liquid Glass rules above. A new glass effect needs a reason the rules allow.
-- Chip contrast is checked in `AiNewsBarTests` for both appearances on the
-  solid ground the glass becomes under Reduce Transparency; keep every chip at
-  4.5:1 or better (rule 17). Other text is the system's.
+- Chip contrast is checked in `AiNewsBarTests` for both appearances, each chip
+  composited at its opacity over the lightest and darkest glass measured in the
+  `--stage` captures and over the solid ground of Reduce Transparency; keep every
+  chip at 4.5:1 or better on all of them (rule 17). A flat ground alone is not
+  enough: the glass takes the desktop's colour. Other text is the system's.
 - Copy is plain and sentence case, and buttons say what they do ("Open
   paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
 - Respect Reduce Motion in custom motion (movement becomes a short
