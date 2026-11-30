@@ -180,3 +180,32 @@ import Testing
     #expect(!AppDelegate.wantsMenu(click(.leftMouseUp)))
     #expect(!AppDelegate.wantsMenu(nil))
 }
+
+/// Every registered source has a display name and a section of the gear menu, and each
+/// section has some source in it.
+@MainActor @Test func everySourceHasANameAndAGroup() {
+    let ids = Adapters.all.map(\.source)
+    #expect(ids.allSatisfy { Sources.all[$0] != nil }, "\(ids.filter { Sources.all[$0] == nil })")
+    #expect(Set(ids.compactMap { Sources.all[$0]?.group }) == Set(SourceGroup.allCases))
+    // No two sources show the same name in the menu.
+    let names = ids.compactMap { Sources.all[$0]?.name }
+    #expect(Set(names).count == names.count)
+    #expect(Fmt.sourceName("lobsters") == "Lobsters")
+}
+
+@Test func discussionsComeFromEachCommunitysKeys() throws {
+    func news(_ source: String, score: Int? = nil, _ extra: [String: String]) -> Item {
+        Item(id: "x", kind: .news, source: source, title: "t", url: "https://example.com", publishedAt: .now, score: score, extra: extra)
+    }
+    let lobsters = try #require(news("lobsters", ["lobsters_url": "https://lobste.rs/s/abc"]).discussion)
+    #expect(lobsters.community == "Lobsters" && lobsters.url == "https://lobste.rs/s/abc")
+    #expect(lobsters.points == nil && lobsters.comments == nil)
+    #expect(news("lobsters", [:]).isCommunity)
+
+    // A company row that both communities link to shows Hacker News, with its numbers.
+    let merged = news("simon_willison", score: 420, ["hn_url": "https://news.ycombinator.com/item?id=1", "hn_comments": "77", "lobsters_url": "https://lobste.rs/s/abc"])
+    let hn = try #require(merged.discussion)
+    #expect(hn.community == "Hacker News" && hn.points == 420 && hn.comments == 77)
+    #expect(!merged.isCommunity)
+    #expect(news("openai", [:]).discussion == nil)
+}

@@ -49,6 +49,10 @@ public struct Item: Sendable, Codable, Equatable {
         self.clusterID = clusterID
     }
 
+    /// The sources that link to other people's articles and discuss them. When one of them
+    /// and a publisher store the same url, the row is the publisher's (Store.upsert).
+    public static let communities: Set<String> = ["hackernews", "lobsters"]
+
     /// Stable id for a canonical key (arXiv id for papers, normalised URL for news and
     /// repositories):
     /// the first 16 hex characters of its SHA-256.

@@ -154,13 +154,19 @@ struct StatusMenu: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        // Each source is a checkmark item: on or off, with the outcome of the last refresh.
-        Section("Sources at the last refresh") {
-            ForEach(model.sources) { source in
-                Toggle(model.statusLine(source), isOn: Binding(
-                    get: { source.enabled },
-                    set: { on in Task { await model.setEnabled(on, source: source.id) } }
-                ))
+        // Each source is a checkmark item: on or off, with the outcome of the last refresh,
+        // under the header of its group.
+        ForEach(SourceGroup.allCases, id: \.self) { group in
+            let lines = model.sources.filter { (Sources.all[$0.id]?.group ?? .companies) == group }
+            if !lines.isEmpty {
+                Section(group.rawValue) {
+                    ForEach(lines) { source in
+                        Toggle(model.statusLine(source), isOn: Binding(
+                            get: { source.enabled },
+                            set: { on in Task { await model.setEnabled(on, source: source.id) } }
+                        ))
+                    }
+                }
             }
         }
         Divider()
@@ -486,12 +492,19 @@ struct Row: View {
                         .buttonStyle(Press())
                         .accessibilityLabel("\(entry.others.count + 1) sources carry this")
                 }
-                if item.isCommunity, let points = item.score {
+                if item.isCommunity, let discussion = item.discussion {
                     dot
                     Button { model.openDiscussion(item) } label: {
                         HStack(spacing: 5) {
-                            HStack(spacing: 3) { Count(value: points); Text(item.pointsWord) }
-                            if let comments = item.comments { dot; Text("\(comments) comments") }
+                            if let points = discussion.points {
+                                HStack(spacing: 3) { Count(value: points); Text(discussion.pointsWord) }
+                            }
+                            if let comments = discussion.comments {
+                                if discussion.points != nil { dot }
+                                Text("\(comments) comments")
+                            }
+                            // Lobsters' feed carries no numbers, only the thread.
+                            if discussion.points == nil && discussion.comments == nil { Text("Discussion") }
                         }
                     }
                     .buttonStyle(Press())
@@ -594,30 +607,30 @@ struct Row: View {
     }
 }
 
-extension Item {
-    var comments: Int? { Int(extra["hn_comments"] ?? extra["num_comments"] ?? "") }
-    var pointsWord: String { source == "reddit" ? "upvotes" : "pts" }
-}
-
-/// The line that hangs under a story a community is discussing: a connector, the orange
-/// triangle, the points and comments, and an arrow. It opens the discussion.
+/// The line that hangs under a story a community is discussing: a connector, the
+/// community's triangle, the points and comments when it has them, and an arrow. It opens
+/// the discussion.
 struct DiscussionLine: View {
     let item: Item
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let hackerNews = item.extra["hn_url"] != nil
-        let points = Int(item.extra["hn_points"] ?? "") ?? item.score
+        let discussion = item.discussion
         Button { model.openDiscussion(item) } label: {
             HStack(spacing: 5) {
                 Connector().stroke(.tertiary, lineWidth: 1).frame(width: 9, height: 9).offset(y: -3)
                 Image(systemName: "arrowtriangle.up.fill").imageScale(.small)
-                    .foregroundStyle((hackerNews ? Tint.hackerNews : Tint.source("reddit")).c)
-                Text(hackerNews ? "Hacker News:" : "Reddit:")
-                if let points {
-                    HStack(spacing: 3) { Count(value: points); Text(hackerNews ? "pts" : "upvotes") }
+                    .foregroundStyle((discussion?.tint ?? Tint.neutral).c)
+                let name = discussion?.community ?? "a community"
+                // Lobsters has no numbers to follow the name.
+                Text(discussion?.points == nil && discussion?.comments == nil ? "Discussed on \(name)" : "\(name):")
+                if let points = discussion?.points {
+                    HStack(spacing: 3) { Count(value: points); Text(discussion?.pointsWord ?? "pts") }
                 }
-                if let comments = item.comments { Text("•"); Text("\(comments) comments") }
+                if let comments = discussion?.comments {
+                    if discussion?.points != nil { Text("•") }
+                    Text("\(comments) comments")
+                }
                 Image(systemName: "arrow.up.right").imageScale(.small)
             }
             .font(Face.meta)

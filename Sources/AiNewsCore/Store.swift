@@ -67,8 +67,8 @@ public actor Store {
     /// `fetched_at` and `extra` are refreshed; `saved` and `cluster_id` are never touched.
     ///
     /// News can be stored by two sources under one url: the company that published the
-    /// article and a community (Hacker News) that links to it. A news item with a score is
-    /// a community post, one without is the publisher's own. Both end up in one row,
+    /// article and a community (`Item.communities`: Hacker News, Lobsters) that links to it.
+    /// Both end up in one row,
     /// whichever arrives first and however often either is fetched again:
     /// - `extra` is merged key by key, so the community's `hn_*` keys stay when the company
     ///   is fetched again and the other way round;
@@ -82,7 +82,12 @@ public actor Store {
         // A key the stored row does not have is a JSON null here, which json_patch ignores.
         let kept = ["arxiv_categories", "topics"].map { "'\($0)', json_extract(items.extra, '$.\($0)')" }
         let paperExtra = "json_patch(excluded.extra, json_object(\(kept.joined(separator: ", "))))"
-        let publisherTakesOver = "\(news) AND items.score IS NOT NULL AND excluded.score IS NULL"
+        let communities = Item.communities.sorted().map { "'\($0)'" }.joined(separator: ", ")
+        // Only a news publisher: a paper that shares a story's arXiv url leaves the story alone.
+        let publisherTakesOver = """
+            \(news) AND excluded.kind = 'news' AND items.source IN (\(communities)) \
+            AND excluded.source NOT IN (\(communities))
+            """
         let owned = { (column: String) in
             "\(column) = CASE WHEN \(publisherTakesOver) THEN excluded.\(column) ELSE items.\(column) END"
         }
