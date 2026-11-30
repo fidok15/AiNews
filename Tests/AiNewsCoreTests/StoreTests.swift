@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 
 @testable import AiNewsCore
@@ -395,4 +396,61 @@ private func community(points: Int, comments: Int) -> Item {
     try await store.setEnabled(true, source: "hf_papers")
     #expect(try await store.disabledSources() == ["openai"])
     #expect(Set(try await store.papers(period: .weekly, now: now).map(\.id)) == [paper.id, pinned.id])
+}
+
+/// Saved comes in the tabs' order (news, papers, repositories), each kind most recently
+/// saved first. Saving again keeps the first time; unsaving forgets it.
+@Test func savedIsGroupedByKindAndMostRecentlySavedFirst() async throws {
+    try await withStore { store in
+        let older = item("n1", kind: .news, ageDays: 1), newer = item("n2", kind: .news, ageDays: 5)
+        let paper = item("p"), repo = Item(
+            id: Item.makeID(canonicalKey: "r"), kind: .repo, source: "github_trending", title: "o/r",
+            url: "https://github.com/o/r", publishedAt: now, score: 5, fetchedAt: now
+        )
+        try await store.upsert([older, newer, paper, repo])
+        // Saved in this order: repo, the newer story, paper, the older story.
+        for (offset, saved) in [repo, older, paper, newer].enumerated() {
+            try await store.setSaved(true, id: saved.id, now: now.addingTimeInterval(Double(offset)))
+        }
+        #expect(try await store.saved().map(\.id) == [newer.id, older.id, paper.id, repo.id])
+        // Saving again keeps its place; unsaved and saved again, it is the most recent.
+        try await store.setSaved(true, id: older.id, now: now.addingTimeInterval(10))
+        #expect(try await store.saved().map(\.id) == [newer.id, older.id, paper.id, repo.id])
+        try await store.setSaved(false, id: older.id, now: now.addingTimeInterval(11))
+        try await store.setSaved(true, id: older.id, now: now.addingTimeInterval(12))
+        #expect(try await store.saved().map(\.id) == [older.id, newer.id, paper.id, repo.id])
+    }
+}
+
+/// A database from before `saved_at` gets the column without losing a saved item; the
+/// items saved then keep the order they had (by date), and a new save goes first.
+@Test func theSavedAtMigrationKeepsExistingSavedItems() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let path = directory.appending(path: "ainews.sqlite").path
+    // The items table as the released app created it.
+    var db: OpaquePointer?
+    #expect(sqlite3_open(path, &db) == SQLITE_OK)
+    let old = """
+        CREATE TABLE items (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL,
+            url TEXT NOT NULL UNIQUE, summary TEXT, published_at REAL NOT NULL, score INTEGER,
+            extra TEXT NOT NULL, fetched_at REAL NOT NULL, saved INTEGER NOT NULL DEFAULT 0, cluster_id TEXT
+        );
+        INSERT INTO items VALUES ('a', 'paper', 'hf_papers', 'Old A', 'https://example.com/a', 'Kept', 100, 3, '{}', 100, 1, NULL);
+        INSERT INTO items VALUES ('b', 'paper', 'hf_papers', 'Old B', 'https://example.com/b', NULL, 200, 4, '{}', 200, 1, NULL);
+        INSERT INTO items VALUES ('c', 'paper', 'hf_papers', 'Old C', 'https://example.com/c', NULL, 300, 5, '{}', 300, 0, NULL);
+        """
+    #expect(sqlite3_exec(db, old, nil, nil, nil) == SQLITE_OK)
+    sqlite3_close(db)
+
+    var store = try Store(path: path)
+    #expect(try await store.saved().map(\.id) == ["b", "a"])
+    #expect(try await store.item(id: "a")?.summary == "Kept")
+    #expect(try await store.items(since: .distantPast).count == 3)
+    // Opening again does not migrate again.
+    store = try Store(path: path)
+    try await store.setSaved(true, id: "c", now: now)
+    #expect(try await store.saved().map(\.id) == ["c", "b", "a"])
 }

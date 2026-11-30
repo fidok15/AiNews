@@ -14,13 +14,22 @@ enum Tab: Int, CaseIterable, Identifiable {
         case .saved: "Saved"
         }
     }
-    /// The same symbols mark the kind of a row in Saved.
+    /// The same symbols head the sections of Saved.
     var symbol: String {
         switch self {
         case .news: Kind.news.symbol
         case .papers: Kind.paper.symbol
         case .github: Kind.repo.symbol
         case .saved: "pin"
+        }
+    }
+    /// The kind of item the tab lists; Saved holds every kind.
+    var kind: Kind? {
+        switch self {
+        case .news: .news
+        case .papers: .paper
+        case .github: .repo
+        case .saved: nil
         }
     }
     /// News, Papers and GitHub share the period switch; Saved has no period.
@@ -48,6 +57,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var repos: [Period: [Item]] = [:]
     /// The top stories of each period, each with its other sources (`Store.news`).
     @Published private(set) var news: [Period: [Story]] = [:]
+    /// Every saved item, each kind most recently saved first (`Store.saved`).
     @Published private(set) var saved: [Item] = []
     @Published private(set) var savedIDs: Set<String> = []
     @Published private(set) var now = Date()
@@ -177,7 +187,15 @@ final class AppModel: ObservableObject {
                 [row.item] + (expanded.contains(row.id) ? row.others : [])
             }
         case .papers, .github: ranked
-        case .saved: saved
+        case .saved: savedSections.flatMap(\.items)
+        }
+    }
+
+    /// Saved in sections, in the order of the tabs; a kind with nothing saved has none.
+    var savedSections: [(tab: Tab, items: [Item])] {
+        [Tab.news, .papers, .github].compactMap { tab in
+            let items = saved.filter { $0.kind == tab.kind }
+            return items.isEmpty ? nil : (tab, items)
         }
     }
 
@@ -412,7 +430,8 @@ final class AppModel: ObservableObject {
         withAnimation(pin ? Motion.pin : Motion.unpin) {
             if pin {
                 savedIDs.insert(item.id)
-                saved = (saved + [item]).sorted { $0.publishedAt > $1.publishedAt }
+                // Just saved, so first in its section.
+                saved.insert(item, at: 0)
             } else {
                 savedIDs.remove(item.id)
                 saved.removeAll { $0.id == item.id }

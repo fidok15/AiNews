@@ -66,11 +66,17 @@ import Testing
 /// The list builds only the rows on screen. With an eager stack every row was built, laid
 /// out and animated on each change of tab, period, cursor or data: 470 News rows took
 /// 160 to 410 ms per switch and 114 ms per arrow key. Counting rows needs no clock.
-@MainActor @Test func theListBuildsOnlyTheRowsOnScreen() async throws {
+/// Saved, with its section headers, is drawn by the same lazy list.
+@MainActor @Test(arguments: [AiNewsBar.Tab.papers, .saved]) func theListBuildsOnlyTheRowsOnScreen(tab: AiNewsBar.Tab) async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
-    model.pose(tab: .papers, period: .monthly)
+    if tab == .saved {
+        for item in (model.papers[.monthly] ?? []) + (model.repos[.monthly] ?? []) where !model.isSaved(item) {
+            model.togglePin(item)
+        }
+    }
+    model.pose(tab: tab, period: .monthly)
     let count = model.entries.count
     #expect(count > 12)
     Row.made = 0
@@ -336,4 +342,42 @@ private actor Recorder: HTTPClient {
     // Papers still has its source.
     model.select(Tab.papers)
     #expect(!model.tabIsOff && !model.entries.isEmpty)
+}
+
+/// Saved is in sections in the tabs' order, each with a header and most recently pinned
+/// first; a kind with nothing pinned has no section, and Saved with nothing is one message.
+@MainActor @Test func savedIsInSectionsAndTheKeyboardSkipsTheHeaders() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    let story = try #require((model.news[.monthly] ?? []).first { !model.isSaved($0.item) }?.item)
+    model.togglePin(paper)
+    model.togglePin(story)
+    model.select(Tab.saved)
+    #expect(model.savedSections.map(\.tab) == [.news, .papers, .github])
+    #expect(model.savedSections.map(\.items.first?.id) == [story.id, paper.id, model.savedSections[2].items.first?.id])
+    #expect(model.lines.map(\.id).filter { $0.hasPrefix("header-") } == ["header-News", "header-Papers", "header-GitHub"])
+    // The store agrees after a reload.
+    try await Task.sleep(for: .milliseconds(100))
+    await model.reload(animated: false)
+    #expect(model.savedSections.map { $0.items.first?.id } == [story.id, paper.id, model.savedSections[2].items.first?.id])
+
+    // Down walks every row across the sections, never a header.
+    let rows = model.savedSections.flatMap(\.items).map(\.id)
+    #expect(model.entries.map(\.id) == rows)
+    var visited: [String] = []
+    for _ in rows {
+        #expect(model.handle(key: .downArrow, characters: ""))
+        visited.append(model.cursorID ?? "")
+    }
+    #expect(visited == rows)
+
+    // Nothing pinned of a kind: no section, no header.
+    for repo in model.saved.filter({ $0.kind == .repo }) { model.togglePin(repo) }
+    #expect(model.savedSections.map(\.tab) == [.news, .papers])
+    #expect(!model.lines.contains { $0.id == "header-GitHub" })
+    // Nothing pinned at all: no lines, one message.
+    for item in model.saved { model.togglePin(item) }
+    #expect(model.lines.isEmpty && model.emptyText.hasPrefix("Nothing pinned yet."))
 }

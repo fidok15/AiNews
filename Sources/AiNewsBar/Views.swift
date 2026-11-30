@@ -248,14 +248,36 @@ struct Entry: Identifiable {
     var id: String { item.id }
 }
 
+/// One line of the list: a row, or the header of a section of Saved.
+enum Line: Identifiable {
+    case header(Tab, count: Int)
+    case row(Entry)
+
+    var id: String {
+        switch self {
+        case .header(let tab, _): "header-\(tab.title)"
+        case .row(let entry): entry.id
+        }
+    }
+}
+
 extension AppModel {
-    /// The rows of the current tab and period. Every tab draws through one list, so a row
-    /// that is in both the old and the new selection moves instead of being replaced.
+    /// The rows of the current tab and period, in keyboard order.
     var entries: [Entry] {
+        lines.compactMap { if case .row(let entry) = $0 { entry } else { nil } }
+    }
+
+    /// The lines of the current tab and period. Every tab draws through one list, so a row
+    /// that is in both the old and the new selection moves instead of being replaced.
+    var lines: [Line] {
         switch tab {
-        case .news: stories.map { Entry(item: $0.item, others: $0.others) }
-        case .papers, .github: ranked.enumerated().map { Entry(item: $1, rank: $0 + 1) }
-        case .saved: saved.map { Entry(item: $0, others: others(for: $0)) }
+        case .news: stories.map { .row(Entry(item: $0.item, others: $0.others)) }
+        case .papers, .github: ranked.enumerated().map { .row(Entry(item: $1, rank: $0 + 1)) }
+        case .saved:
+            savedSections.flatMap { section in
+                [Line.header(section.tab, count: section.items.count)]
+                    + section.items.map { .row(Entry(item: $0, others: others(for: $0))) }
+            }
         }
     }
 
@@ -289,17 +311,25 @@ struct ItemList: View {
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        let entries = model.entries
+        let lines = model.lines
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 4).id("top")
                     if model.tab == .papers { TopicFilter().transition(.opacity) }
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        Row(entry: entry, last: index == entries.count - 1)
-                            .modifier(Entrance(step: 2 + index))
-                            .id(entry.id)
-                            .transition(transition)
+                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                        Group {
+                            switch line {
+                            case .header(let tab, let count): SectionHeader(tab: tab, count: count)
+                            case .row(let entry):
+                                // A row before a header or at the end has no divider under it.
+                                let next = lines.indices.contains(index + 1) ? lines[index + 1] : nil
+                                Row(entry: entry, last: next.map { if case .header = $0 { true } else { false } } ?? true)
+                            }
+                        }
+                        .modifier(Entrance(step: 2 + index))
+                        .id(line.id)
+                        .transition(transition)
                     }
                 }
                 .padding(.bottom, 4)
@@ -312,7 +342,7 @@ struct ItemList: View {
             .onChange(of: model.period) { proxy.scrollTo("top", anchor: .top) }
         }
         .overlay {
-            if entries.isEmpty {
+            if lines.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: model.tab.symbol).font(.title.weight(.light))
                     Text(model.emptyText).font(Face.body).multilineTextAlignment(.center)
@@ -339,6 +369,29 @@ struct ItemList: View {
             insertion: .opacity.combined(with: .offset(y: -14)),
             removal: .opacity.combined(with: .scale(scale: 0.96))
         )
+    }
+}
+
+/// The head of a section of Saved: the kind's symbol, its name and how many are saved.
+/// Plain text on the list, like the rows: it is a title, not a control (rule 8).
+struct SectionHeader: View {
+    let tab: Tab
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Label(tab.title, systemImage: tab.symbol)
+            Count(value: count).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .font(Face.section)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, Layout.margin)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(tab.title), \(count) saved")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -539,15 +592,9 @@ struct Row: View {
         item.kind == .paper ? "Show abstract" : entry.others.isEmpty ? "Show summary" : "Show summary and sources"
     }
 
-    /// The rank in Papers and GitHub; the kind in Saved, with the tab's symbol.
+    /// The rank in Papers and GitHub. Saved has none: its section header names the kind.
     @ViewBuilder private var leading: some View {
-        if model.tab == .saved {
-            Image(systemName: item.kind.symbol)
-                .font(Face.meta)
-                .foregroundStyle(.secondary)
-                .frame(width: 20, height: 18)
-                .accessibilityLabel(item.kind.name)
-        } else if let rank = entry.rank {
+        if let rank = entry.rank {
             Text("\(rank)").font(Face.rank).foregroundStyle(.secondary)
                 .frame(width: 20, height: 18)
                 .accessibilityLabel("Number \(rank)")
