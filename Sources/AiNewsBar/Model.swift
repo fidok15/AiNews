@@ -34,6 +34,8 @@ enum Tab: Int, CaseIterable, Identifiable {
     }
     /// News, Papers and GitHub share the period switch; Saved has no period.
     var hasPeriod: Bool { self != .saved }
+    /// In the switch Saved shows instead of the period: `.saved` is every kind.
+    var savedTitle: String { self == .saved ? "All" : title }
 }
 
 /// One source in the status list: whether it is on, when it last answered, and why it
@@ -53,6 +55,8 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var tab: Tab = .news
     @Published private(set) var period: Period = .weekly
+    /// Which kind Saved shows: one of News, Papers and GitHub, or `.saved` for all three.
+    @Published private(set) var savedKind: Tab = .saved
     @Published private(set) var papers: [Period: [Item]] = [:]
     @Published private(set) var repos: [Period: [Item]] = [:]
     /// The top stories of each period, each with its other sources (`Store.news`).
@@ -85,12 +89,13 @@ final class AppModel: ObservableObject {
     /// Counts reloads, so one that a newer reload overtook publishes nothing.
     private var reloads = 0
 
-    init(demo: Bool) {
+    /// `path` is set only by `--stage`, which brings its own temporary database.
+    init(demo: Bool, path: String? = nil) {
         self.demo = demo
         // AINEWS_DB points the app at another database file, as it does for the CLI.
-        let path = demo
+        let path = path ?? (demo
             ? NSTemporaryDirectory() + "ainews-demo-\(UUID().uuidString).sqlite"
-            : ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.defaultPath
+            : ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.defaultPath)
         do {
             store = try Store(path: path)
         } catch {
@@ -192,8 +197,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Saved in sections, in the order of the tabs; a kind with nothing saved has none.
+    /// With one kind picked (`savedKind`), only that kind's section.
     var savedSections: [(tab: Tab, items: [Item])] {
         [Tab.news, .papers, .github].compactMap { tab in
+            guard savedKind == .saved || savedKind == tab else { return nil }
             let items = saved.filter { $0.kind == tab.kind }
             return items.isEmpty ? nil : (tab, items)
         }
@@ -294,6 +301,13 @@ final class AppModel: ObservableObject {
         guard period != self.period else { return }
         cursorID = nil
         withAnimation(Motion.period) { self.period = period }
+    }
+
+    /// Saved shows one kind, or all of them (`.saved`).
+    func selectSaved(_ kind: Tab) {
+        guard kind != savedKind else { return }
+        cursorID = nil
+        withAnimation(Motion.period) { savedKind = kind }
     }
 
     /// Ticks or unticks one label of the Papers filter.
@@ -450,8 +464,9 @@ final class AppModel: ObservableObject {
     // MARK: Keyboard
 
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
-    /// space unfolds a row, D, W and M pick the period, R refreshes, escape folds
-    /// everything back, then clears the topic filter.
+    /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
+    /// Papers or GitHub, R refreshes, escape folds everything back, then clears the topic
+    /// filter.
     func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
 
     /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
@@ -480,6 +495,10 @@ final class AppModel: ObservableObject {
             case "d" where tab.hasPeriod: select(Period.daily)
             case "w" where tab.hasPeriod: select(Period.weekly)
             case "m" where tab.hasPeriod: select(Period.monthly)
+            case "1" where tab == .saved: selectSaved(.saved)
+            case "2" where tab == .saved: selectSaved(.news)
+            case "3" where tab == .saved: selectSaved(.papers)
+            case "4" where tab == .saved: selectSaved(.github)
             default: return false
             }
         }

@@ -445,6 +445,7 @@ swift run AiNewsBar                    # the real database
 swift run AiNewsBar --demo             # a temporary database seeded with invented items
 swift run AiNewsBar --demo --inspect   # open the popover, list its system glass views, exit (1 when no popover is on screen)
 swift run AiNewsBar --snapshot <dir>   # render the main states to PNG, dark and light
+swift run AiNewsBar --stage [<dir>]    # the real popover over a painted backdrop on a fresh refresh; with <dir>, photograph it (docs/screenshots)
 AINEWS_DB=/some/file.sqlite swift run AiNewsBar   # another database, as for the CLI
 ```
 
@@ -506,7 +507,7 @@ and Increase Contrast change that glass in the system, not in this code.
    source answered the last refresh, orange when some failed, also when the
    first refresh failed everywhere, grey before the first refresh, pulsing
    while one runs), the Daily / Weekly / Monthly switch
-   (a segmented `Picker`, default Weekly, disabled on Saved), then the gear and
+   (a segmented `Picker`, default Weekly), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
    reads in three levels, category, section, source. First the categories,
    the tabs that sources feed (`AppModel.sources(feeding:)`): News, a submenu
@@ -576,7 +577,11 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
   message. Rows are as on their own tabs, without a rank or a kind symbol, most
   recently saved first. Headers are lines of the same lazy list (`AppModel.lines`;
   `entries` are its rows), so the keyboard walks the rows across sections and never
-  lands on a header.
+  lands on a header. Saved has no period: in the period switch's place it shows the
+  same kind of segmented `Picker` with All, News, Papers, GitHub (`AppModel.savedKind`,
+  `.saved` meaning All, `selectSaved`; not stored, All after a restart). All is the
+  three sections; one kind is that kind's rows alone, without a header, and a kind with
+  nothing saved says "No saved papers yet." (or news, repositories).
 - Unfolding in place replaces the detail sheet: the chevron under the pin
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
@@ -599,7 +604,8 @@ Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
 (state, store and refresh wiring, source status, pinning, topic filter,
 keyboard), `Kinds.swift` (source names and sections, discussions), `DemoData.swift`,
-`Snapshot.swift`, `App.swift` (status item, popover, `--inspect`).
+`Snapshot.swift` (also `Wallpaper`, the painted backdrop), `Staging.swift` (`--stage`),
+`App.swift` (status item, popover, `--inspect`).
 
 Rules:
 
@@ -616,7 +622,8 @@ Rules:
   gliding).
 - Keyboard: arrows move through the list (in Saved across its sections, skipping
   the headers) and between tabs, return opens the
-  link, P pins, space unfolds a row, D, W and M pick the period, R refreshes,
+  link, P pins, space unfolds a row, D, W and M pick the period, on Saved 1, 2, 3
+  and 4 pick All, News, Papers and GitHub, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
   popover; a key monitor in `App.swift` passes them to the same handler when
@@ -629,4 +636,21 @@ Rules:
   colour over a flat stand-in, with no glass, no scroll edge effect (so rows
   show through the footer text), and the selected tab's label missing.
   `--inspect` proves the system glass, the scroll edge pockets and the system
-  controls are in the live popover. How the glass looks has to be seen by eye.
+  controls are in the live popover. How the glass looks has to be seen by eye,
+  or photographed with `--stage`.
+- `--stage [<dir>]` (`Staging.swift`) shows the real popover with its real glass. It
+  makes a folder with `mkdtemp`, refreshes every source into a database there (never
+  the user's; `AINEWS_DB` is ignored), pins the top 3 weekly stories, 2 papers and 2
+  repositories, and opens the popover over a borderless window of its own that paints
+  `Wallpaper` (dimmed in dark), anchored to a view in that window, not to a status
+  item. With `<dir>` it takes news, papers (one label ticked), github and saved in
+  dark and news in light, then exits; without it, or without the permission, it stays
+  up until Control-C. Exit and SIGINT/SIGTERM remove the folder. Pictures come from
+  ScreenCaptureKit with `SCShareableContent.currentProcess` (this process's windows
+  only) and a `sourceRect` of the popover plus 40 points, so nothing of another app,
+  the menu bar or the desktop can be in them, and they show the composited glass. It
+  captures only when `CGPreflightScreenCaptureAccess()` is already true and never calls
+  the request API, so no dialog appears. Before each picture it posts an
+  application-defined event and waits: once, with no input, the list was still a step
+  behind the tabs. Menus (gear, topics) are not photographed: SwiftUI's `Menu` did not
+  open from a synthetic click, and the stage posts no system-wide events.
