@@ -152,6 +152,8 @@ extension AppModel {
     func statusLine(_ source: SourceLine) -> String {
         if !source.enabled { return "\(source.name): off" }
         if let error = source.error { return "\(source.name): failed (\(error.prefix(70)))" }
+        // Answered, but nothing recent (Meta AI's blog at times): neither failed nor fresh.
+        if empty.contains(source.id) { return "\(source.name): no posts in the last \(Constants.windowDays) days" }
         guard let fetched = source.lastFetch else { return "\(source.name): not fetched yet" }
         return "\(source.name): fetched \(Fmt.ago(fetched, now: max(now, fetched)))"
     }

@@ -67,8 +67,7 @@ System Settings > Privacy & Security and choose Open Anyway, if you trust the bu
 `ainews update` installs the newest release over the installed app and restarts it if it
 was running; when the new version does not start, the old one is put back. The same runs
 from Check for updates in the right-click menu of the menu bar icon. An installed version is
-never replaced by an older one. Installed with Homebrew, update with
-`brew upgrade --cask ainews` instead.
+never replaced by an older one.
 
 ## Commands
 
@@ -182,7 +181,7 @@ rm -rf ~/Applications/AiNews.app ~/.local/bin/ainews
 rm -rf ~/Library/Application\ Support/AiNews    # your pins and the cache
 ```
 
-Installed with Homebrew: `brew uninstall --cask ainews` (add `--zap` to remove the data too).
+Homebrew is planned, not available: there is no tap yet.
 
 ## Releasing
 

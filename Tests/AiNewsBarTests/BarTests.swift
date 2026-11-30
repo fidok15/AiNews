@@ -422,3 +422,15 @@ private actor Recorder: HTTPClient {
     #expect(model.savedKind == .saved)
     #expect(model.lines.map(\.id).filter { $0.hasPrefix("header-") } == ["header-News", "header-Papers"])
 }
+
+/// A source that answered with nothing in the window reads so, not as fetched or failed.
+@MainActor @Test func aSourceWithNothingRecentSaysSo() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let meta = try #require(model.sources.first { $0.id == "meta_ai" })
+    #expect(model.statusLine(meta).contains("fetched"))
+    model.markEmpty(["meta_ai"])
+    #expect(model.statusLine(meta) == "Meta AI: no posts in the last 30 days")
+    #expect(!model.failedSources.contains { $0.id == "meta_ai" })
+}

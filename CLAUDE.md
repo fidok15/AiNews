@@ -527,7 +527,9 @@ and Increase Contrast change that glass in the system, not in this code.
    Quit AiNews. A source's display name and its section sit together in
    `Sources.all` (`Kinds.swift`). Every switch only writes `disabled_sources`
    (`AppModel.setEnabled(_:sources:name:)`), so a category or section that is
-   off gets no requests. Turning sources on refreshes once, however many;
+   off gets no requests. A source that answered the last refresh with nothing in the
+   window (`windowCount == 0`, `AppModel.empty`) reads "no posts in the last 30 days",
+   neither fetched nor failed. Turning sources on refreshes once, however many;
    turning them off only reloads the lists. A source that is off does not
    count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off". A tab whose sources

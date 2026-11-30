@@ -81,6 +81,8 @@ final class AppModel: ObservableObject {
     var frozenTime: TimeInterval?
     /// Why each source failed in the last refresh; empty when every source answered.
     private var failures: [String: String] = [:]
+    /// Sources that answered the last refresh but have nothing inside the 30 day window.
+    private(set) var empty: Set<String> = []
     /// Demo mode fetches nothing, so it says when it last pretended to.
     private var demoFetched = Date().addingTimeInterval(-12 * 60)
 
@@ -413,6 +415,7 @@ final class AppModel: ObservableObject {
             summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
+        empty = Set(summary.sources.filter { $0.windowCount == 0 }.map(\.source))
         if !summary.sources.isEmpty, failures.count == summary.sources.count {
             errorText = "No source answered. Check the connection, then try Refresh again."
         }
@@ -513,6 +516,9 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Snapshot support
+
+    /// For the tests: sources that answered the last refresh with nothing recent.
+    func markEmpty(_ sources: Set<String>) { empty = sources }
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(
