@@ -53,6 +53,14 @@ public struct Item: Sendable, Codable, Equatable {
     /// and a publisher store the same url, the row is the publisher's (Store.upsert).
     public static var communities: Set<String> { Set(discussionKeys.keys) }
 
+    /// The companies and labs: they publish the original that media, analysis and the
+    /// communities write about, so a story they are in is led by them (`Dedupe.cluster`).
+    /// The app's gear menu lists the same sources under Companies and Labs.
+    public static let publishers: Set<String> = [
+        "openai", "anthropic", "deepmind", "google_ai", "mistral", "meta_ai", "nvidia", "huggingface_blog",
+        "google_research", "microsoft_research", "apple_ml",
+    ]
+
     /// Each community's key in `extra` for its discussion. A publisher's row that a
     /// community links to carries that key, so the community counts as one of its sources.
     public static let discussionKeys = ["hackernews": "hn_url", "lobsters": "lobsters_url"]

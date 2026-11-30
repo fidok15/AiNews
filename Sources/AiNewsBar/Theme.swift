@@ -31,20 +31,29 @@ struct Hex: Equatable, Sendable, ExpressibleByIntegerLiteral {
 }
 
 /// What is left of the palette. The ground is the popover's own Liquid Glass and text is
-/// the system's vibrant label colours, so the only colours made here are the chips': a
-/// chip is its tint at `chipFill` over the ground, lettered in the tint pulled towards the
-/// ink by `chipInk`.
+/// the system's vibrant label colours, so the only colours made here are the chips'. A
+/// chip paints its own fill, `chipBase` with its tint at `chipTint`, at `chipOpacity`
+/// over whatever the glass shows, and is lettered in the tint pulled towards the ink by
+/// `chipInk`. The glass takes the colour of what lies behind the popover, so a chip that
+/// let much of it through would be readable on one desktop and not on another; at
+/// `chipOpacity` 1 the glass behind it does not matter.
 struct Theme: Equatable, Sendable {
     let ink: Hex
-    /// What the glass comes to under Reduce Transparency or Increase Contrast, and the
-    /// ground the chips are checked against. Offscreen renders paint it too.
+    /// What the glass comes to under Reduce Transparency or Increase Contrast. Offscreen
+    /// renders paint it.
     let solid: Hex
-    let chipFill: Double
+    let chipBase: Hex
+    let chipTint: Double
+    let chipOpacity: Double
     let chipInk: Double
 
-    static let dark = Theme(ink: 0xFFFFFF, solid: 0x1E1E1E, chipFill: 0.25, chipInk: 0.85)
-    static let light = Theme(ink: 0x000000, solid: 0xF2F2F2, chipFill: 0.25, chipInk: 0.62)
+    static let dark = Theme(ink: 0xFFFFFF, solid: 0x1E1E1E, chipBase: 0x1C1C1E, chipTint: 0.30, chipOpacity: 1, chipInk: 0.5)
+    static let light = Theme(ink: 0x000000, solid: 0xF2F2F2, chipBase: 0xFFFFFF, chipTint: 0.16, chipOpacity: 1, chipInk: 0.45)
 
+    /// The chip's own fill, painted at `chipOpacity`.
+    func chipFill(_ tint: Hex) -> Hex { chipBase.under(tint, chipTint) }
+    /// What a chip shows with `glass` behind it.
+    func chip(_ tint: Hex, on glass: Hex) -> Hex { glass.under(chipFill(tint), chipOpacity) }
     func chipText(_ tint: Hex) -> Hex { tint.under(ink, chipInk) }
 }
 

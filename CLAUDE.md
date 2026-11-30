@@ -95,6 +95,13 @@ description is only a link to that discussion, so it has no `summary`. The
 communities and the `extra` key of each one's discussion are listed in
 `Item.discussionKeys` (`Item.communities` is its keys).
 
+A news item from a feed that is not a community may carry `extra["cites"]`: what
+the entry is about by its links (`RSSAdapter.cited`), the first `href` in its
+description, summary, content or `content:encoded` that points to another site,
+normalised like a news url, kept only when the entry links to at most 10 other
+sites (a digest links to everything it covers and is about none of it). Dedupe
+rule 2 reads it. It lives in `extra`, so no schema change.
+
 A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
 most 3 keys of `Topic` separated by commas, most specific first, or an empty
 string when nothing is clear. `Topic(rawValue:)?.name` is the display name and
@@ -184,7 +191,8 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   news row has the company's `source` and follows the company. Turned back on, a source
   fetches what it missed by its `last_fetch`, as after any gap.
 - `shown_topics(topic)`: the topic labels the user ticked for Papers, one row each
-  (`Store.shownTopics`, `Store.setShownTopics`, which replaces the whole set). Empty
+  (`Store.shownTopics`; `Store.setTopic` ticks or unticks one label, so two toggles
+  never overwrite each other; `Store.setShownTopics` replaces the whole set). Empty
   means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
   the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
 
@@ -249,8 +257,9 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   company posts have none), then by its newest row. The ranking and the limit
   run in SQLite, so only the shown stories' rows are read; their other
   sources come from the whole window (`Store.stories`, also what the app reads
-  for a saved story's sources). The lead is a row of the period, the
-  publisher's when there is one, else the earliest. Daily starts at midnight
+  for a saved story's sources). The lead is a row of the period: the
+  cluster's lead (Dedupe rule 2, the original) when it is in the period, else
+  the row of a source that is not a community, else the earliest. Daily starts at midnight
   UTC of the day that 24 hours ago falls in, because some sources give dates
   at day precision. Old saved news is in Saved only.
 - Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
@@ -346,17 +355,42 @@ Duplicates are grouped, never deleted.
    fields. A story whose link no other source stores stays a `hackernews` or
    `lobsters` row; when both communities link it, the first one keeps the row
    and the other's keys are added.
-2. **Title similarity (fuzzy).** Normalise (lower case, strip punctuation and
-   filler such as "introducing", "announcing"), then token Jaccard. Compare
-   only items published within 3 days of each other. Matches share a
-   `clusterID`; the earliest published item is the cluster's lead and its id
-   is the cluster id. This is also what groups a Hacker News story with a
-   company post about the same thing under a different URL (a blog.google
-   link next to the DeepMind feed entry). Repositories are never compared: `owner/name` titles
-   say nothing about two repositories being the same thing.
+2. **Same story (`Dedupe.cluster`).** Only news is compared: papers are keyed by
+   their arXiv id already and `owner/name` titles say nothing about two
+   repositories being the same thing. Two news items published within 2 days
+   of each other (`Constants.clusterMaxDaySpan`) are one story when
+   - one cites the other: its `extra["cites"]` is the other's url (a Simon
+     Willison link post about a Hacker News story), or
+   - their titles are alike and they come from different sources. Titles are
+     normalised (lower case, punctuation and filler such as "introducing",
+     "announcing" dropped) and compared by weighted token Jaccard, each token
+     weighing its inverse document frequency over the titles of the news being
+     clustered: a model name or a version weighs a lot, "ai" or "openai"
+     little. A pair matches at 0.25 (`Constants.clusterSimilarityThreshold`).
+     Two similar titles of one publisher are two releases (datasette-charts
+     0.2a0 and 0.3a0), so they never match; two posts of one community can.
+   Matches are transitive and share a `clusterID`, the id of the cluster's
+   lead: the earliest item of a company or lab (`Item.publishers`, the gear
+   menu's Companies and Labs), else the earliest item another member cites,
+   else the earliest. So the story's row opens the original and the others sit
+   under it. This is also what groups a Hacker News story with a company post
+   about the same thing under a different URL.
 
-Embeddings are deliberately not built. Add them only if fuzzy matching is
-shown to miss real duplicates.
+The thresholds are measured, not tuned by eye: `Fixtures/dedupe_news.json`
+holds every news item of one full refresh (2026-11-30, 483 items) and 223
+candidate pairs labelled by hand (42 the same story), and
+`labelledRealPairsMeetThePrecisionTarget` keeps checking them. A wrong merge is
+worse than a miss, so the target is precision 0.95 or better. Measured on that
+set: the old token Jaccard (0.6, 3 days, any source, pairwise) had precision
+0.52 and recall 0.26; links alone 1.0 and 0.05 (the link fires rarely: 78 of 483 items
+cite something, 2 of those cite another stored item); titles weighted by rarity,
+with links, 0.96 and 0.62. Clustering 483 items takes 50 to 100 ms in a debug
+build. Media pairs that say the same thing in other words (0.07 to 0.2) stay
+missed: raising recall past this needs more than titles.
+
+Embeddings are deliberately not built. The misses above are where they would
+help; build them only if those misses matter, and measure them on the same
+labelled set.
 
 ## Conventions
 
@@ -512,7 +546,8 @@ and Increase Contrast change that glass in the system, not in this code.
    source answered the last refresh, orange when some failed, also when the
    first refresh failed everywhere, grey before the first refresh, pulsing
    while one runs), the Daily / Weekly / Monthly switch
-   (a segmented `Picker`, default Weekly), then the gear and
+   (a segmented `Picker`, default Weekly; it and Saved's switch share one slot as
+   wide as the wider, so the title does not move with the tab), then the gear and
    Refresh as `glass` buttons in one `GlassEffectContainer`. The gear's menu
    reads in three levels, category, section, source. First the categories,
    the tabs that sources feed (`AppModel.sources(feeding:)`): News, a submenu
@@ -530,7 +565,8 @@ and Increase Contrast change that glass in the system, not in this code.
    off gets no requests. A source that answered the last refresh with nothing in the
    window (`windowCount == 0`, `AppModel.empty`) reads "no posts in the last 30 days",
    neither fetched nor failed. Turning sources on refreshes once, however many;
-   turning them off only reloads the lists. A source that is off does not
+   turned on while a refresh runs, one more refresh follows when it ends, because the
+   running one was asked without them. Turning them off only reloads the lists. A source that is off does not
    count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off". A tab whose sources
    are all off stays, says so in its empty state and offers a button that
@@ -544,8 +580,9 @@ and Increase Contrast change that glass in the system, not in this code.
    replaced. It is a `LazyVStack`: only the rows on screen are built. An eager
    stack built, laid out and animated every row on each change; with 470 News
    rows that froze the app (160 to 410 ms per tab or period switch, 114 ms per
-   arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` counts
-   rows to keep it lazy. The app holds only the capped lists: 3 × 20 stories
+   arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` keeps it
+   lazy: every row built is among the first twelve, nothing further down (`Row.made`,
+   in debug builds only). The app holds only the capped lists: 3 × 20 stories
    with their other sources, 3 × 30 papers, 3 × 10 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
@@ -555,17 +592,22 @@ and Increase Contrast change that glass in the system, not in this code.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
 the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
+A pin shows at once; when the store has no such row any more (a cleanup removed
+it while it was on screen), the pin is undone, the lists reload and a notice says so.
 
 - News: a source chip (one tint per source, `Tint` in `Theme.swift`; Hacker
   News is orange), the age, and "N sources" for a cluster. A story with a
-  discussion gets an indented line under it (connector, the community's
-  triangle, points, comments, arrow) that opens the discussion
-  (`Item.discussion`; Hacker News first when both communities link it). A
-  Lobsters discussion has no numbers and reads "Discussed on Lobsters". A
-  community's own row carries its points and comments in the facts line
-  instead, or "Discussion" for Lobsters.
+  discussion gets an indented line under it for each community discussing it,
+  Hacker News first (connector, the community's triangle, points, comments,
+  arrow) that opens the discussion (`AppModel.discussions`, from
+  `Item.discussions` of the story's rows). A community that is off has no line,
+  also on a publisher's row it merged into. A Lobsters discussion has no numbers
+  and reads "Discussed on Lobsters". A community's own row carries its points
+  and comments in the facts line instead, or "Discussion" for Lobsters; a story
+  it leads still offers the other communities' lines.
 - Papers: the rank in the period at the left, the upvotes in a chip, then
-  first author "and N others", age, GitHub stars. Under that, on a line of
+  first author "and N others", age, GitHub stars. The upvote chip opens the
+  paper's Hugging Face page (`hf_url`), the stars its code (`github_url`). Under that, on a line of
   their own, the paper's topic chips (`Item.topics`, at most three; a paper
   without labels has no such line). The first line of Papers is the topic
   filter (`TopicFilter`): a system `Menu` labelled "All topics", or "N topics"
@@ -596,7 +638,10 @@ the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
 Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
 green and orange, a pinned pin is the system accent, the keyboard outline is
 the system focus colour (rules 10, 11). The only colours made here are the
-chips': a tint at 25% with lettering in the tint pulled towards the ink.
+chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
+near-black with its tint at 30% in dark) and is lettered in the tint pulled
+towards the ink, so what the glass shows behind it does not decide whether it
+can be read. One tint per source still tells the sources apart.
 
 Motion, all in `Motion` (`Theme.swift`). The system moves its own parts: the
 selection in both pickers, the press and hover of the glass buttons, the menu
@@ -605,7 +650,8 @@ The rest is the app's: rows move, leave and arrive when the period, tab or
 topic changes, and numbers count (`Count`); rows highlight on hover and scale
 a little when pressed; a pin fills and tilts in with a spring, and unpinning
 is quicker; the dot pulses during a refresh and new rows slide in at the top;
-opening the popover plays one staggered entrance (`Entrance`).
+opening the popover plays one staggered entrance (`Entrance`), which belongs to
+that one open: closed or reopened before it starts, it does not play.
 
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Views.swift` (everything drawn), `Model.swift`
@@ -618,9 +664,11 @@ Rules:
 
 - Use a system component or style before drawing anything, and follow the
   Liquid Glass rules above. A new glass effect needs a reason the rules allow.
-- Chip contrast is checked in `AiNewsBarTests` for both appearances on the
-  solid ground the glass becomes under Reduce Transparency; keep every chip at
-  4.5:1 or better (rule 17). Other text is the system's.
+- Chip contrast is checked in `AiNewsBarTests` for both appearances, each chip
+  composited at its opacity over the lightest and darkest glass measured in the
+  `--stage` captures and over the solid ground of Reduce Transparency; keep every
+  chip at 4.5:1 or better on all of them (rule 17). A flat ground alone is not
+  enough: the glass takes the desktop's colour. Other text is the system's.
 - Copy is plain and sentence case, and buttons say what they do ("Open
   paper", "Pin", "Unpin", "Refresh"). Errors say what happened and what to do.
 - Respect Reduce Motion in custom motion (movement becomes a short
@@ -629,7 +677,8 @@ Rules:
   gliding).
 - Keyboard: arrows move through the list (in Saved across its sections, skipping
   the headers) and between tabs, return opens the
-  link, P pins, space unfolds a row, D, W and M pick the period, on Saved 1, 2, 3
+  link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
+  the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the

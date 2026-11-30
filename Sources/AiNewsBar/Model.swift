@@ -210,17 +210,18 @@ final class AppModel: ObservableObject {
 
     func isSaved(_ item: Item) -> Bool { savedIDs.contains(item.id) }
 
-    func others(for item: Item) -> [Item] {
-        (item.clusterID.flatMap { clusters[$0] } ?? []).filter { $0.id != item.id }
+    /// The discussion lines under a row: every community thread on the story, one per
+    /// community, Hacker News first, without the communities that are off. A community's
+    /// own row already has its thread in its facts line.
+    func discussions(_ entry: Entry) -> [Discussion] {
+        let off = Set(sources.filter { !$0.enabled }.map(\.id))
+        var seen: Set<String> = entry.item.isCommunity ? Set([entry.item.discussion?.source].compactMap { $0 }) : []
+        return ([entry.item] + entry.others).flatMap(\.discussions)
+            .filter { !off.contains($0.source) && seen.insert($0.source).inserted }
     }
 
-    /// The number an item is ranked by: upvotes, or stars gained in the period.
-    func value(_ item: Item) -> Int {
-        switch item.sort {
-        case .paper: item.score ?? 0
-        case .repo: starsGained(item) ?? Int(item.extra["stars_total"] ?? "") ?? 0
-        case .news: 0
-        }
+    func others(for item: Item) -> [Item] {
+        (item.clusterID.flatMap { clusters[$0] } ?? []).filter { $0.id != item.id }
     }
 
     func starsGained(_ item: Item) -> Int? {
@@ -250,6 +251,8 @@ final class AppModel: ObservableObject {
             await reload()
             return
         }
+        // A refresh that is running was asked without them: one more follows it.
+        if enabled, refreshing { followUp = true }
         if enabled, !refreshing { await refresh() } else { await reload() }
     }
 
@@ -312,11 +315,18 @@ final class AppModel: ObservableObject {
         withAnimation(Motion.period) { savedKind = kind }
     }
 
-    /// Ticks or unticks one label of the Papers filter.
+    /// Ticks or unticks one label of the Papers filter: one insert or delete in the store,
+    /// so two toggles in quick succession both land, whatever the cached set says.
     func setTopic(_ topic: Topic, shown: Bool) async {
-        var topics = self.topics
-        if shown { topics.insert(topic) } else { topics.remove(topic) }
-        await setTopics(topics)
+        guard let store else { return }
+        cursorID = nil
+        do {
+            try await store.setTopic(topic, shown: shown)
+        } catch {
+            errorText = "Could not change the topics (\(error)). Try again."
+            return
+        }
+        await reload()
     }
 
     /// A topic chip on a row: Papers shows only that label; the same chip again, when it
@@ -347,7 +357,7 @@ final class AppModel: ObservableObject {
 
     func openURL(_ item: Item) { Self.openWeb(item.url) }
 
-    func openDiscussion(_ item: Item) { Self.openWeb(item.discussionURL) }
+    func openDiscussion(_ discussion: Discussion?) { Self.openWeb(discussion?.url) }
 
     /// The only way remote text reaches `NSWorkspace`: http or https with a host, nothing
     /// else, so a feed cannot make a click open a file, mount a share or call another app.
@@ -365,8 +375,12 @@ final class AppModel: ObservableObject {
         guard frozenTime == nil else { return }
         // The entrance plays from the first frame the popover is on screen.
         developed = false
+        opens += 1
+        let open = opens
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(30))
+            // Closed in the meantime, or opened again: that open plays its own entrance.
+            guard isOpen, open == opens else { return }
             self.developed = true
         }
         Task {
@@ -374,6 +388,9 @@ final class AppModel: ObservableObject {
             await refreshIfDue(minimumAge: Constants.openRefreshMinimumAge)
         }
     }
+
+    /// Counts opens, so a delayed entrance belongs to one open of the popover.
+    private var opens = 0
 
     func closed() {
         guard frozenTime == nil else { return }
@@ -397,7 +414,14 @@ final class AppModel: ObservableObject {
         if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
         await reload()
         refreshing = false
+        if followUp {
+            followUp = false
+            await refresh()
+        }
     }
+
+    /// A source was turned on while a refresh ran: refresh once more when it ends.
+    private var followUp = false
 
     /// REFRESH HOOK. The one place the UI asks for new data: the core refresh, which runs
     /// off the main actor. A source that fails does not fail the refresh; the footer counts
@@ -410,7 +434,7 @@ final class AppModel: ObservableObject {
             return demoFetched = Date()
         }
         lastAttempt = Date()
-        let summary = try await Refresh.run(store: store, http: URLSessionHTTPClient(), adapters: Adapters.all)
+        let summary = try await Refresh.run(store: store, http: http, adapters: Adapters.all)
         failures = Dictionary(
             summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
             uniquingKeysWith: { first, _ in first }
@@ -422,6 +446,8 @@ final class AppModel: ObservableObject {
     }
 
     private var lastAttempt = Date.distantPast
+    /// Where the refresh asks; the tests answer from fixtures.
+    var http: HTTPClient = URLSessionHTTPClient()
 
     /// Refreshes when the oldest source is older than `minimumAge`, as CLAUDE.md asks:
     /// 15 minutes when the popover opens, an hour in the background.
@@ -441,8 +467,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Pinning
 
-    func togglePin(_ item: Item) {
-        guard let store else { return }
+    @discardableResult
+    func togglePin(_ item: Item) -> Task<Void, Never> {
+        guard let store else { return Task {} }
         let pin = !isSaved(item)
         withAnimation(pin ? Motion.pin : Motion.unpin) {
             if pin {
@@ -454,9 +481,15 @@ final class AppModel: ObservableObject {
                 saved.removeAll { $0.id == item.id }
             }
         }
-        Task {
+        return Task {
             do {
-                try await store.setSaved(pin, id: item.id)
+                // No row to save: the window cleanup (another refresh, the CLI) removed it
+                // while it was on screen. Undo the pin by reading what is stored.
+                guard try await store.setSaved(pin, id: item.id) else {
+                    errorText = "Could not \(pin ? "pin" : "unpin") this: it is no longer stored, because it left the "
+                        + "\(Constants.windowDays) day window. The lists now show what is stored."
+                    return await reload()
+                }
             } catch {
                 errorText = "Could not \(pin ? "pin" : "unpin") this (\(error)). Try again."
                 await reload()
@@ -481,7 +514,10 @@ final class AppModel: ObservableObject {
         case .rightArrow: if let next = Tab(rawValue: tab.rawValue + 1) { select(next) }
         case .leftArrow: if let previous = Tab(rawValue: tab.rawValue - 1) { select(previous) }
         case .return: if let current { openURL(current) }
-        case .space: if let current { toggleExpanded(current.id) }
+        case .space:
+            // Only a row with something to unfold; else escape would fold an invisible change.
+            guard let entry = entries.first(where: { $0.id == cursorID }), entry.unfolds else { return false }
+            toggleExpanded(entry.id)
         case .escape:
             if !expanded.isEmpty {
                 withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
@@ -516,9 +552,6 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Snapshot support
-
-    /// For the tests: sources that answered the last refresh with nothing recent.
-    func markEmpty(_ sources: Set<String>) { empty = sources }
 
     /// Puts the model straight into a state, with no animation. Used only by `--snapshot`.
     func pose(

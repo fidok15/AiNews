@@ -49,6 +49,23 @@ public struct RSSAdapter: SourceAdapter {
     ].map { RSSAdapter(source: $0, feedURL: URL(string: $1)!) }
         + [RSSAdapter(source: "lobsters", feedURL: URL(string: "https://lobste.rs/t/ai.rss")!, discussionKey: "lobsters_url")]
 
+    /// A digest or a long post links to many things and is about none of them.
+    static let maxLinks = 10
+
+    /// What an entry is about, by its links (`extra["cites"]`, read by `Dedupe`): the first
+    /// web link to another site, normalised, when the entry has at most `maxLinks` such
+    /// links; else nil. Measured on real feeds: a short post's first outside link is its
+    /// subject (a Simon Willison link post), a digest's links are everything it covers.
+    static func cited(_ links: [String], by url: String) -> String? {
+        let site = { (url: String) in URL(string: url)?.host?.lowercased().replacing(/^www\./, with: "") }
+        let own = site(url)
+        var seen: Set<String> = []
+        let outside = links.map(Canonical.normaliseURL).filter {
+            Canonical.isWebURL($0) && site($0) != own && seen.insert($0).inserted
+        }
+        return outside.count <= maxLinks ? outside.first : nil
+    }
+
     public func fetch(since: Date, http: HTTPClient, state: SourceState?) async throws -> FetchResult {
         let response = try await http.get(feedURL, etag: state?.etag, lastModified: state?.lastModified)
         if response.notModified {
@@ -62,6 +79,8 @@ public struct RSSAdapter: SourceAdapter {
             let summary = discussionKey == nil ? RSSParser.summary(entry.summary) : ""
             var extra: [String: String] = [:]
             if let discussionKey, !entry.comments.isEmpty { extra[discussionKey] = entry.comments }
+            // A community feed's description is only its discussion link: nothing to follow.
+            if discussionKey == nil, let cited = Self.cited(entry.links, by: entry.link) { extra["cites"] = cited }
             return Item(
                 // The link as given: URL normalisation happens later, in one shared place.
                 id: Item.makeID(canonicalKey: entry.link),

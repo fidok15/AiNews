@@ -9,6 +9,8 @@ struct FeedEntry: Equatable {
     var date: Date?
     /// RSS 2.0 `<comments>`: where a community discusses the item (Lobsters).
     var comments = ""
+    /// The `href`s in the entry's description, summary and content, raw, in order.
+    var links: [String] = []
 }
 
 /// Parses RSS 2.0 and Atom feeds with Foundation's `XMLParser`.
@@ -38,6 +40,12 @@ enum RSSParser {
             if let date = formatter.date(from: string) { return date }
         }
         return nil
+    }
+
+    /// The `href` values of the HTML in `html`, entities decoded, in order of appearance.
+    static func links(_ html: String) -> [String] {
+        let pattern = /href\s*=\s*["']([^"']+)["']/.ignoresCase()
+        return html.matches(of: pattern).map { decodeEntities(String($0.1)) }
     }
 
     /// Plain text from feed text: tags stripped, HTML entities decoded, whitespace collapsed.
@@ -110,6 +118,7 @@ private final class FeedDelegate: NSObject, XMLParserDelegate {
 
     private static let dateElements = ["pubDate", "published", "dc:date", "updated"]
     private static let summaryElements = ["description", "summary", "content"]
+    private static let linkElements: Set = ["description", "summary", "content", "content:encoded"]
 
     func parser(
         _ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
@@ -151,6 +160,7 @@ private final class FeedDelegate: NSObject, XMLParserDelegate {
             field = nil
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { return }
+            if Self.linkElements.contains(name) { entry?.links += RSSParser.links(value) }
             if name == "title" {
                 entry?.title = value
             } else if name == "link" {
