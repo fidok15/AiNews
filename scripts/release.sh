@@ -87,4 +87,4 @@ echo "  dist/ainews.rb   the Homebrew cask for this build"
 [ "${1:-}" = --publish ] || exit 0
 gh release create "v$version" dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb \
     --repo fidok15/AiNews --target "$(git rev-parse HEAD)" --title "AiNews $version" \
-    --notes "Install or update: curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
+    --notes "Install or update: curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"

@@ -103,13 +103,17 @@ enum AppControl {
         return pid
     }
 
-    /// Starts the app and checks it is still running a few seconds later, so an app that
-    /// crashes at launch counts as not started.
+    /// Starts the app and checks a few seconds later that it is still running from `bundle`,
+    /// so an app that crashes at launch, or a different copy that Launch Services started
+    /// instead, counts as not started.
     static func launchAndWait(bundle: URL) async throws {
         let pid = try await launch(bundle: bundle)
         try await Task.sleep(for: .seconds(3))
         // Launch Services gives -1 for an app that already quit; kill(-1, 0) would ask about every process.
         guard pid > 0, kill(pid, 0) == 0 else { throw Failure("it quit right after starting") }
+        guard let running = NSRunningApplication(processIdentifier: pid)?.bundleURL, samePlace(bundle)(running) else {
+            throw Failure("the copy that started is not the one at \(bundle.path)")
+        }
     }
 
     /// Asks running copies (all of them by default) to quit and waits for them. Returns
@@ -156,51 +160,7 @@ enum AppControl {
         }
 
         let folder = URL(fileURLWithPath: environment["AINEWS_APPS"] ?? home.appending(path: "Applications").path)
-        let target = folder.appending(path: "AiNews.app")
-        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let installed = version(of: target)
-        if samePlace(source)(target) {
-            print("AiNews \(Constants.version) is installed at \(target.path).")
-        } else if installed == Constants.version {
-            print("AiNews \(Constants.version) is already installed at \(target.path). Nothing to update.")
-        } else if let installed, installed.compare(Constants.version, options: .numeric) == .orderedDescending {
-            // Never a downgrade: the newest release can be older than a local build.
-            print("AiNews \(installed) at \(target.path) is newer than \(Constants.version). Nothing to update.")
-        } else {
-            // Only the copy being replaced restarts, not one installed somewhere else.
-            let replaced = running(app: target)
-            // Staged in the same folder, so the swap is a rename on one volume.
-            let staged = folder.appending(path: ".AiNews-\(UUID().uuidString).app")
-            defer { try? fileManager.removeItem(at: staged) }
-            try fileManager.copyItem(at: source, to: staged)
-            if fileManager.fileExists(atPath: target.path) {
-                // After the swap `staged` holds the old app, which the defer removes.
-                guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                    throw Failure("Could not replace \(target.path): \(String(cString: strerror(errno))). "
-                        + "The installed app was not changed.")
-                }
-            } else {
-                try fileManager.moveItem(at: staged, to: target)
-            }
-            print(installed.map { "Updated AiNews \($0) to \(Constants.version) at \(target.path)." }
-                ?? "Installed AiNews \(Constants.version) at \(target.path).")
-            if !replaced.isEmpty {
-                try await quit(replaced)
-                do {
-                    try await launchAndWait(bundle: target)
-                    print("Restarted AiNews.")
-                } catch {
-                    // The new app did not start, and the user would be left with none. `staged`
-                    // still holds the old app: swap it back and start it with the reason.
-                    guard let installed, renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                        throw error
-                    }
-                    let reason = "AiNews \(Constants.version) did not start (\(error)). AiNews \(installed) was put back."
-                    try await launch(bundle: target, arguments: ["--update-failed", reason])
-                    throw Failure(reason)
-                }
-            }
-        }
+        let target = try await place(source, in: folder)
 
         let cli = target.appending(path: "Contents/MacOS/ainews")
         guard existingLink != cli.path else { return }
@@ -220,6 +180,126 @@ enum AppControl {
         }
     }
 
+    /// What installing does to running copies and to the folder, one step each, so a test can
+    /// make any of them fail.
+    struct Steps: Sendable {
+        /// Quits the copies running from the bundle; true when one was running.
+        var quit: @Sendable (URL) async throws -> Bool
+        /// Starts the bundle and checks it stays up, running from that path.
+        var start: @Sendable (URL) async throws -> Void
+        /// Starts the bundle with arguments, no checks.
+        var launch: @Sendable (URL, [String]) async throws -> Void
+        /// Swaps two paths in one rename: 0, or the errno.
+        var swap: @Sendable (URL, URL) -> Int32
+
+        static let live = Steps(
+            quit: { try await AppControl.quit(running(app: $0)) },
+            start: { try await launchAndWait(bundle: $0) },
+            launch: { try await AppControl.launch(bundle: $0, arguments: $1) },
+            swap: { renamex_np($0.path, $1.path, UInt32(RENAME_SWAP)) == 0 ? 0 : errno }
+        )
+    }
+
+    /// Puts the bundle at `source` into `folder` as `AiNews.app` and returns where it went.
+    ///
+    /// Whatever is at the destination must be AiNews (the same bundle identifier), or nothing
+    /// happens. A copy running from there quits before anything changes; one that will not
+    /// quit leaves everything as it was. The new app is staged next to the old one and
+    /// swapped in by one rename. The old app is removed only once the new one is running from
+    /// the destination (or when none was running). If the new app does not start, the old
+    /// one is swapped back and started with the reason; if even that swap fails, the old app
+    /// is kept and the error says where.
+    @discardableResult
+    static func place(_ source: URL, in folder: URL, steps: Steps = .live) async throws -> URL {
+        let fileManager = FileManager.default
+        let target = folder.appending(path: "AiNews.app")
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        if samePlace(source)(target) {
+            print("AiNews \(Constants.version) is installed at \(target.path).")
+            return target
+        }
+        let occupied = (try? target.checkResourceIsReachable()) == true
+            || (try? fileManager.destinationOfSymbolicLink(atPath: target.path)) != nil
+        if occupied {
+            let expected = identifier(of: source) ?? "io.github.fidok15.AiNews"
+            let found = identifier(of: target)
+            guard found == expected else {
+                throw Failure("\(target.path) is not AiNews"
+                    + (found.map { " (it is \($0))" } ?? " (it has no bundle identifier)")
+                    + ". Move it elsewhere, or set AINEWS_APPS to another folder, and run the installer again. "
+                    + "Nothing was installed.")
+            }
+        }
+        let installed = occupied ? version(of: target) : nil
+        if installed == Constants.version {
+            print("AiNews \(Constants.version) is already installed at \(target.path). Nothing to update.")
+            return target
+        }
+        if let installed, installed.compare(Constants.version, options: .numeric) == .orderedDescending {
+            // Never a downgrade: the newest release can be older than a local build.
+            print("AiNews \(installed) at \(target.path) is newer than \(Constants.version). Nothing to update.")
+            return target
+        }
+
+        // Staged in the same folder, so the swap is a rename on one volume. After the swap it
+        // holds the previous app, which is removed only when it is no longer needed.
+        let staged = folder.appending(path: ".AiNews-\(UUID().uuidString).app")
+        var keep = false
+        defer { if !keep { try? fileManager.removeItem(at: staged) } }
+        try fileManager.copyItem(at: source, to: staged)
+        guard occupied else {
+            try fileManager.moveItem(at: staged, to: target)
+            print("Installed AiNews \(Constants.version) at \(target.path).")
+            return target
+        }
+
+        // Quit first: an app that will not quit leaves the installed app as it was.
+        let wasRunning: Bool
+        do {
+            wasRunning = try await steps.quit(target)
+        } catch {
+            throw Failure("\(error) The installed app was not changed.")
+        }
+        let swapped = steps.swap(staged, target)
+        guard swapped == 0 else {
+            if wasRunning { try? await steps.launch(target, []) }
+            throw Failure("Could not replace \(target.path): \(String(cString: strerror(swapped))). "
+                + "The installed app was not changed.")
+        }
+        let previous = installed.map { "AiNews \($0)" } ?? "The previous AiNews"
+        print("Updated \(previous) to \(Constants.version) at \(target.path).")
+        guard wasRunning else { return target }
+        do {
+            try await steps.start(target)
+            print("Restarted AiNews.")
+            return target
+        } catch {
+            let reason = "AiNews \(Constants.version) did not start (\(error))."
+            let back = steps.swap(staged, target)
+            guard back == 0 else {
+                // Both apps are on disk: the new one at the destination, the old one staged.
+                keep = true
+                throw Failure("\(reason) Putting back \(previous) failed too (\(String(cString: strerror(back)))). "
+                    + "\(previous) is kept at \(staged.path). To use it again, quit AiNews and run: "
+                    + "rm -rf '\(target.path)' && mv '\(staged.path)' '\(target.path)'")
+            }
+            // `staged` now holds the new app that failed; the defer removes it.
+            let message = "\(reason) \(previous) was put back."
+            try? await steps.launch(target, ["--update-failed", message])
+            throw Failure(message)
+        }
+    }
+
+    /// The folder `ainews update` installs into: the one this bundle is in. A bundle renamed
+    /// from AiNews.app would not be the one replaced, so it is refused before any download.
+    static func updateFolder(for bundle: URL) throws -> URL {
+        guard bundle.lastPathComponent == "AiNews.app" else {
+            throw Failure("This AiNews runs from \(bundle.path), and an update only replaces an app named AiNews.app. "
+                + "Rename it back to AiNews.app and update again. Nothing was downloaded.")
+        }
+        return bundle.deletingLastPathComponent()
+    }
+
     /// Downloads and installs the newest release through the `install.sh` shipped in this
     /// bundle: the download is checked against the release's SHA-256 before anything in it runs.
     static func update() async throws {
@@ -230,13 +310,14 @@ enum AppControl {
         if prefixes.contains(where: { FileManager.default.fileExists(atPath: "\($0)/Caskroom/ainews") }) {
             throw Failure("AiNews was installed with Homebrew. Update it with: brew upgrade --cask ainews")
         }
+        let folder = try updateFolder(for: bundle)
         let script = bundle.appending(path: "Contents/Resources/install.sh")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = [script.path]
         // Replace the app where it is, not a second copy in ~/Applications.
         var environment = environment
-        environment["AINEWS_APPS"] = bundle.deletingLastPathComponent().path
+        environment["AINEWS_APPS"] = folder.path
         process.environment = environment
         try process.run()
         process.waitUntilExit()
@@ -246,5 +327,27 @@ enum AppControl {
     /// The version in an installed bundle's Info.plist, read from the file so no cache is involved.
     static func version(of app: URL) -> String? {
         NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+    }
+
+    /// The bundle identifier in a bundle's Info.plist, read from the file.
+    static func identifier(of app: URL) -> String? {
+        NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CFBundleIdentifier"] as? String
+    }
+
+    /// The commands that manage the app. None of them opens the database, so none creates one.
+    enum Command: Equatable {
+        case start, help, version, quit, install, update
+
+        init?(_ args: [String]) {
+            switch args.first {
+            case nil, "start"?: self = .start
+            case "help"?, "-h"?, "--help"?: self = .help
+            case "version"?, "--version"?: self = .version
+            case "quit"?: self = .quit
+            case "install"?: self = .install
+            case "update"?: self = .update
+            default: return nil
+            }
+        }
     }
 }

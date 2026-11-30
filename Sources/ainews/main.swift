@@ -12,7 +12,7 @@ let help = """
 
     Usage: ainews [command]
 
-      (no command)            start the menu bar app
+      start, or no command    start the menu bar app
       quit                    stop the menu bar app
       refresh                 fetch every source that is on now
       list news [period]      the top AI stories
@@ -42,8 +42,11 @@ func fail(_ message: String) -> Never {
 
 func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
     if items.isEmpty { print("nothing here") }
-    // Cluster id to how many stored items share it.
-    let clustered = try await store.items(since: .distantPast).compactMap(\.clusterID)
+    // Cluster id to how many items share it among those the lists can show: inside the
+    // window (no expired saved items) and from a source that is on.
+    let off = try await store.disabledSources()
+    let clustered = try await store.items(since: Constants.windowStart())
+        .filter { !off.contains($0.source) }.compactMap(\.clusterID)
     let clusterSizes = Dictionary(clustered.map { ($0, 1) }, uniquingKeysWith: +)
     let day = Date.ISO8601FormatStyle().year().month().day()
     for item in items {
@@ -53,13 +56,18 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
         let saved = item.saved ? " [saved]" : ""
         let others = (item.clusterID.flatMap { clusterSizes[$0] } ?? 1) - 1
         let similar = others > 0 ? " [+\(others) similar]" : ""
-        print("\(item.id)  \(item.publishedAt.formatted(day))  \(item.source)\(score)\(gained)\(saved)\(similar)")
-        print("    \(item.title)")
+        // Titles, links and sources are remote text: no terminal controls reach the terminal.
+        print("\(item.id)  \(item.publishedAt.formatted(day))  \(printable(item.source))\(score)\(gained)\(saved)\(similar)")
+        print("    \(printable(item.title))")
         if !item.topics.isEmpty { print("    \(item.topics.map(\.name).joined(separator: " · "))") }
-        print("    \(item.url)")
-        // The discussion behind the points, also on a company post that Hacker News links to.
+        print("    \(printable(item.url))")
+        // Every discussion the app shows, also on a company post a community links to.
+        // Lobsters' feed has no points or comment counts.
         if let discussion = item.extra["hn_url"], discussion != item.url {
-            print("    Hacker News \(item.extra["hn_points"] ?? "?")▲ \(item.extra["hn_comments"] ?? "?") comments: \(discussion)")
+            print("    Hacker News \(printable(item.extra["hn_points"] ?? "?"))▲ \(printable(item.extra["hn_comments"] ?? "?")) comments: \(printable(discussion))")
+        }
+        if let discussion = item.extra["lobsters_url"], discussion != item.url {
+            print("    Lobsters: \(printable(discussion))")
         }
     }
 }
@@ -73,26 +81,26 @@ func usage(_ problem: String) -> Never {
 
 do {
     // Commands that do not need the database come first, so they never create one.
-    switch args.first {
-    case nil:
+    switch AppControl.Command(args) {
+    case .start?:
         try await AppControl.start()
         exit(0)
-    case "help"?, "-h"?, "--help"?:
+    case .help?:
         print(help)
         exit(0)
-    case "version"?, "--version"?:
+    case .version?:
         print("ainews \(Constants.version)")
         exit(0)
-    case "quit"?:
+    case .quit?:
         print(try await AppControl.quit() ? "AiNews has quit." : "AiNews is not running.")
         exit(0)
-    case "install"?:
+    case .install?:
         try await AppControl.install()
         exit(0)
-    case "update"?:
+    case .update?:
         try await AppControl.update()
         exit(0)
-    default:
+    case nil:
         break
     }
 
@@ -113,10 +121,10 @@ do {
             }
             FileHandle.standardError.write(Data(line.utf8))
         }
-        for result in summary.sources { print("\(result.source): \(result.outcome)") }
+        for result in summary.sources { print("\(result.source): \(printable(result.outcome))") }
         for source in try await store.disabledSources().sorted() { print("\(source): off") }
         print("removed \(summary.removed) old items")
-        if let error = summary.categoriesError { print("arxiv categories: \(error)") }
+        if let error = summary.categoriesError { print("arxiv categories: \(printable(error))") }
     case ("list", "papers"?, 2...4):
         // A period and a label, each optional. A label is a key: `ainews list papers monthly audio`.
         var period = Period.weekly
@@ -165,5 +173,6 @@ do {
         usage("unknown command: \(args.joined(separator: " "))")
     }
 } catch {
-    fail("ainews: \(Refresh.reason(error))")
+    // The app's own messages say what to do and may name paths: in full. Others in one line.
+    fail("ainews: \((error as? AppControl.Failure)?.description ?? Refresh.reason(error))")
 }

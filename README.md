@@ -44,7 +44,7 @@ The Daily, Weekly and Monthly switch picks the period for News, Papers and GitHu
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
+curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
 ```
 
 The script downloads the newest release from GitHub, checks its SHA-256 against the checksum
@@ -60,21 +60,34 @@ Then type `ainews` to start the app. Click the brain in the menu bar to open it.
 AiNews is not signed with an Apple Developer ID and not notarised: the app is signed ad hoc,
 which only proves the files were not changed after the build. Apple has not checked it.
 Installed with `curl` it opens normally, because `curl` does not mark downloads as
-quarantined, and the installer checks the SHA-256 published with the release instead. If
-you download `AiNews.zip` from the releases page in a browser, macOS blocks the app; open
-System Settings > Privacy & Security and choose Open Anyway, if you trust the build.
+quarantined. If you download `AiNews.zip` from the releases page in a browser, macOS blocks
+the app; open System Settings > Privacy & Security and choose Open Anyway, if you trust the
+build.
+
+What the installer checks, and what it does not: it downloads over HTTPS only, with
+certificate checks that your own curl settings cannot turn off (`curl -q` skips `~/.curlrc`),
+and it compares the zip with the SHA-256 published next to it. The checksum catches a damaged
+or truncated download. It does not prove who published the release: the zip and its checksum
+come from the same GitHub release, and the script itself comes from this repository's `main`
+branch, so anyone able to change those could change both. You trust this GitHub repository
+and its owner's account, nothing more.
 
 ### Update
 
 `ainews update` installs the newest release over the installed app and restarts it if it
-was running; when the new version does not start, the old one is put back. The same runs
+was running. It quits the running app before anything changes, and an app that does not quit
+is left as it was. The old version is removed only once the new one is running; when the new
+version does not start, the old one is put back, and if even that fails the error says where
+the old version was kept. The installer only ever replaces an app that is AiNews: anything
+else named `AiNews.app` in the folder stops it before anything is copied. An app renamed from
+`AiNews.app` is not updated; rename it back first. The same runs
 from Check for updates in the right-click menu of the menu bar icon. An installed version is
 never replaced by an older one.
 
 ## Commands
 
 ```
-ainews                         start the menu bar app
+ainews, ainews start           start the menu bar app
 ainews quit                    stop the menu bar app
 ainews refresh                 fetch every source that is on now
 ainews list news [period]      the top AI stories
