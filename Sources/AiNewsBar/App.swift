@@ -58,20 +58,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             await model.start()
             if CommandLine.arguments.contains("--inspect") { inspect() }
         }
+        Task { announceUpdate() }
     }
 
-    /// A right click (or control-click) opens a menu with Quit; a left click the popover.
+    /// A right click (or control-click) opens a menu with the version, Check for updates and
+    /// Quit; a left click the popover.
     @objc private func clicked() {
         guard Self.wantsMenu(NSApp.currentEvent) else { return toggle() }
         if popover.isShown { popover.performClose(nil) }
         let menu = NSMenu()
         // A title without an action is shown disabled: the version, for bug reports.
         menu.addItem(withTitle: "AiNews \(Constants.version)", action: nil, keyEquivalent: "")
+        // Only a bundle can update itself; after swift build there is nothing to replace.
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            let update = menu.addItem(withTitle: updating ? "Checking for updates…" : "Check for updates",
+                                      action: updating ? nil : #selector(checkForUpdates), keyEquivalent: "")
+            update.target = self
+        }
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AiNews", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         // Set only for this click: a menu left on the item would take the left click too.
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil
+    }
+
+    // MARK: - Update
+
+    private var updating = false
+    /// Set while an update runs. The update quits this app and starts the new one, which
+    /// reads the old version from here and says what happened.
+    private static let updateFromKey = "updateFrom"
+
+    /// Runs `ainews update` from this bundle, the same update as in the terminal, without
+    /// blocking the menu bar, and says the result in an alert. On success the updater quits
+    /// this app and starts the new one, which shows "Updated" (`announceUpdate`).
+    @objc private func checkForUpdates() {
+        updating = true
+        UserDefaults.standard.set(Constants.version, forKey: Self.updateFromKey)
+        Task {
+            let (status, output) = await Self.runUpdate()
+            updating = false
+            UserDefaults.standard.removeObject(forKey: Self.updateFromKey)
+            // Still running after a successful update: the newest version was already here.
+            let installed = NSDictionary(contentsOf: Bundle.main.bundleURL.appending(path: "Contents/Info.plist"))?[
+                "CFBundleShortVersionString"] as? String ?? Constants.version
+            if status == 0, installed == Constants.version {
+                alert("AiNews is up to date", "AiNews \(Constants.version) is the newest version.")
+            } else if status == 0 {
+                alert("AiNews was updated to \(installed)", "Quit AiNews and start it again to use the new version.")
+            } else {
+                alert("AiNews could not update", (output.isEmpty ? "The updater stopped with code \(status)." : output)
+                    + "\n\nTry again later, or run ainews update in Terminal to see every step.")
+            }
+        }
+    }
+
+    /// The bundle's `ainews update`, its output (stdout and stderr) written to a file, not a
+    /// pipe: the updater outlives this app when it restarts it, and a pipe without a reader
+    /// would kill it.
+    nonisolated private static func runUpdate() async -> (Int32, String) {
+        let log = FileManager.default.temporaryDirectory.appending(path: "ainews-update-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: log) }
+        guard FileManager.default.createFile(atPath: log.path, contents: nil),
+              let handle = try? FileHandle(forWritingTo: log) else {
+            return (1, "Could not create \(log.path).")
+        }
+        let process = Process()
+        process.executableURL = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ainews")
+        process.arguments = ["update"]
+        process.standardOutput = handle
+        process.standardError = handle
+        let status: Int32 = await withCheckedContinuation { done in
+            process.terminationHandler = { done.resume(returning: $0.terminationStatus) }
+            do { try process.run() } catch {
+                process.terminationHandler = nil
+                try? handle.write(contentsOf: Data("Could not run \(process.executableURL!.path): \(error.localizedDescription)".utf8))
+                done.resume(returning: 1)
+            }
+        }
+        try? handle.close()
+        let output = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        return (status, output.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// After an update from the menu, the new app says which version it is.
+    private func announceUpdate() {
+        guard let from = UserDefaults.standard.string(forKey: Self.updateFromKey) else { return }
+        UserDefaults.standard.removeObject(forKey: Self.updateFromKey)
+        guard from != Constants.version else { return }
+        alert("AiNews was updated to \(Constants.version)", "It was \(from). AiNews restarted by itself.")
+    }
+
+    private func alert(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        // A menu bar app is not active by itself; the alert would open behind other windows.
+        NSApp.activate()
+        alert.runModal()
     }
 
     static func wantsMenu(_ event: NSEvent?) -> Bool {
