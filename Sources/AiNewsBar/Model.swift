@@ -198,7 +198,8 @@ final class AppModel: ObservableObject {
                 })
     }
 
-    /// Replaces the background loop with one at the current interval, or none when Off.
+    /// Replaces the background loop with one at the current interval, or none when Off or
+    /// when the user refreshes only by hand (`RefreshSettings.manual`).
     /// The new loop first refreshes only if the data is older than its interval, and a
     /// refresh attempted within that interval counts (`refreshIfDue`), so shortening the
     /// interval brings at most one refresh, never a burst. It then waits until the next
@@ -210,7 +211,7 @@ final class AppModel: ObservableObject {
         background?.cancel()
         background = nil
         backgroundInterval = nil
-        let interval = refreshSettings.background
+        let interval = refreshSettings.backgroundInterval
         guard !demo, frozenTime == nil, interval > 0 else { return }
         backgroundInterval = interval
         background = Task {

@@ -562,6 +562,12 @@ private func community(points: Int, comments: Int) -> Item {
     #expect(RefreshSettings(background: 0, onOpen: false, openAge: 300).openRefreshAge == nil)
     #expect(RefreshSettings.backgroundChoices.filter { $0 > 0 }.min() == TimeInterval(30 * 60))
     #expect(RefreshSettings.backgroundChoices.contains(86_400) && RefreshSettings.backgroundChoices.contains(604_800))
+    #expect(RefreshSettings.openAgeChoices == [300, 900, 1800, 3600, 10_800, 21_600, 43_200, 86_400])
+    // Manual is off by default; on, it stops both automatic paths and keeps their values.
+    #expect(!RefreshSettings.defaults.manual && RefreshSettings.defaults.backgroundInterval == 3600)
+    let manual = RefreshSettings(background: 3600, onOpen: true, openAge: 900, manual: true)
+    #expect(manual.backgroundInterval == 0 && manual.openRefreshAge == nil)
+    #expect(manual.background == 3600 && manual.onOpen && manual.openAge == 900)
 
     let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -577,12 +583,22 @@ private func community(points: Int, comments: Int) -> Item {
         try await store.setRefreshSettings(RefreshSettings(background: long, onOpen: true, openAge: 900))
         #expect(try await Store(path: path).refreshSettings().background == long)
     }
+    for age in RefreshSettings.openAgeChoices {
+        try await store.setRefreshSettings(RefreshSettings(background: 3600, onOpen: true, openAge: age, manual: true))
+        #expect(try await Store(path: path).refreshSettings() == RefreshSettings(background: 3600, onOpen: true, openAge: age, manual: true))
+    }
     try await store.setRefreshSettings(chosen)
+    #expect(try await store.refreshSettings().manual == false)
+    try await store.run("UPDATE settings SET value = 1 WHERE key = 'manual_refresh'")
 
     // Not one of the choices, not 0 or 1, not a whole number: each reads as its default.
     try await store.run("UPDATE settings SET value = 60 WHERE key = 'background_refresh'")
     try await store.run("UPDATE settings SET value = 2 WHERE key = 'open_refresh'")
     try await store.run("UPDATE settings SET value = 900.5 WHERE key = 'open_refresh_age'")
+    try await store.run("UPDATE settings SET value = 2 WHERE key = 'manual_refresh'")
+    #expect(try await store.refreshSettings() == .defaults)
+    try await store.run("UPDATE settings SET value = 'yes' WHERE key = 'manual_refresh'")
+    try await store.run("UPDATE settings SET value = 120 WHERE key = 'open_refresh_age'")
     #expect(try await store.refreshSettings() == .defaults)
     // A text is no number, so it is not 0 (Off); an unknown key is ignored.
     try await store.run("UPDATE settings SET value = 'Off' WHERE key = 'background_refresh'")

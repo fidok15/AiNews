@@ -72,25 +72,33 @@ public struct RefreshSettings: Sendable, Equatable {
     /// Whether opening the popover refreshes when the data is older than `openAge`.
     public var onOpen: Bool
     public var openAge: TimeInterval
+    /// Only when the user clicks Refresh: no background refresh and none on open. The two
+    /// automatic settings keep their values for when the user switches back.
+    public var manual: Bool
 
     /// 30 minutes is the shortest on purpose: more often would only repeat requests that
     /// return nothing new (CLAUDE.md, "Being a polite, cheap client"). A day and a week are
     /// for quiet use: papers and Hacker News fetch the days they missed, feeds only what
     /// they still list.
     public static let backgroundChoices: [TimeInterval] = [30 * 60, 3600, 3 * 3600, 6 * 3600, 86_400, 7 * 86_400, 0]
-    public static let openAgeChoices: [TimeInterval] = [5 * 60, 15 * 60, 60 * 60]
+    public static let openAgeChoices: [TimeInterval] = [
+        5 * 60, 15 * 60, 30 * 60, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400,
+    ]
     public static let defaults = RefreshSettings(
         background: Constants.backgroundRefreshInterval, onOpen: true, openAge: Constants.openRefreshMinimumAge
     )
 
-    public init(background: TimeInterval, onOpen: Bool, openAge: TimeInterval) {
+    public init(background: TimeInterval, onOpen: Bool, openAge: TimeInterval, manual: Bool = false) {
         self.background = background
         self.onOpen = onOpen
         self.openAge = openAge
+        self.manual = manual
     }
 
+    /// Seconds between background refreshes as they run: 0 when off or manual.
+    public var backgroundInterval: TimeInterval { manual ? 0 : background }
     /// The age that makes opening the popover refresh, nil when opening does not.
-    public var openRefreshAge: TimeInterval? { onOpen ? openAge : nil }
+    public var openRefreshAge: TimeInterval? { onOpen && !manual ? openAge : nil }
 }
 
 /// How the app looks, as the user set it in Settings (`Store.appearance`). The defaults

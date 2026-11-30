@@ -886,6 +886,62 @@ private struct Gate: SourceAdapter {
     #expect(await http.urls.count > asked)
 }
 
+/// "Only when I click Refresh" stops the background loop and the refresh on open, and
+/// nothing else: Refresh and turning a source on still fetch. Switching back restores the
+/// interval and the open age chosen before, which manual mode kept.
+@MainActor @Test func manualModeStopsOnlyTheAutomaticRefreshes() async throws {
+    let (model, http, pauses, directory) = try await liveModel(RefreshSettings(background: 10_800, onOpen: true, openAge: 300))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func open() async { await model.opened()?.value; model.closed() }
+    try await until { pauses.values == [10_800] }
+    let chosen = model.refreshSettings
+
+    var manual = chosen
+    manual.manual = true
+    await model.setRefreshSettings(manual)
+    #expect(model.backgroundInterval == nil)
+    try await until { pauses.cancelled == 1 }
+    #expect(try await model.store?.refreshSettings() == manual)
+
+    // Data older than the open age: opening fetches nothing.
+    for adapter in Adapters.all {
+        try await model.store?.setSourceState(SourceState(source: adapter.source, lastFetch: Date().addingTimeInterval(-86_400)))
+    }
+    model.lastAttempt = .distantPast
+    var asked = await http.urls.count
+    await open()
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await http.urls.count == asked)
+    #expect(pauses.values == [10_800])
+
+    // Refresh still fetches, and so does turning a source on.
+    await model.refresh()
+    #expect(await http.urls.count > asked)
+    await model.setEnabled(false, source: "openai")
+    asked = await http.urls.count
+    await model.setEnabled(true, source: "openai")
+    #expect(await http.urls.count > asked)
+
+    // Back to automatic: the earlier choices, and the loop at the earlier interval.
+    var automatic = model.refreshSettings
+    automatic.manual = false
+    await model.setRefreshSettings(automatic)
+    #expect(model.refreshSettings == chosen)
+    #expect(model.backgroundInterval == 10_800)
+    try await until { pauses.values.last == 10_800 && pauses.values.count == 2 }
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
+}
+
+/// The help under Background refresh is short, and warns about missed news only for a day
+/// or a week. The open ages read as plain durations.
+@MainActor @Test func refreshHelpWarnsOnlyForLongIntervals() {
+    for interval in RefreshSettings.backgroundChoices {
+        #expect(SettingsView.backgroundHelp(interval).contains("missed") == (interval >= 86_400))
+    }
+    #expect(RefreshSettings.openAgeChoices.map(SettingsView.age)
+        == ["5 minutes", "15 minutes", "30 minutes", "1 hour", "3 hours", "6 hours", "12 hours", "1 day"])
+}
+
 // MARK: Appearance
 
 /// The lightest and darkest glass measured in the staged captures (as for the chips) and
