@@ -129,7 +129,8 @@ enum Staging {
             print(url.path)
         }
 
-        // Both themes, dark in full and light with News; `--theme` takes one, in full.
+        // Both themes, dark in full and light with News and GitHub (its language chips);
+        // `--theme` takes one, in full.
         let schemes = switch option("--theme", Appearance.Scheme.self) {
         case .system: ["dark", "light"]
         case .light: ["light"]
@@ -153,7 +154,11 @@ enum Staging {
             NSApp.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
             model.select(Tab.news)
             try await shoot("news-\(scheme)")
-            guard scheme == schemes[0] else { break }
+            guard scheme == schemes[0] else {
+                model.select(Tab.github)
+                try await shoot("github-\(scheme)")
+                break
+            }
             model.select(Tab.papers)
             // A filter on, by the label that has the most papers this week.
             let counts = Dictionary((model.papers[.weekly] ?? []).flatMap(\.topics).map { ($0, 1) }, uniquingKeysWith: +)
