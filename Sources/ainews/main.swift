@@ -18,7 +18,8 @@ let help = """
       list news [period]      the top AI stories
       list papers [period] [label]
                               the \(Constants.paperListLimit) most upvoted papers, optionally on one label
-      list repos [period]     the \(Constants.repoListLimit(.daily)), \(Constants.repoListLimit(.weekly)) or \(Constants.repoListLimit(.monthly)) repositories that gained the most stars
+      list repos [period]     the \(Constants.repoListLimit(.daily)), \(Constants.repoListLimit(.weekly)) or \(Constants.repoListLimit(.monthly)) top trending repositories, ranked as
+                              set in the app: GitHub trending (most stars gained) or Trendshift
       list saved              everything you pinned, by kind
       save <id>               pin an item (ids are in the lists)
       unsave <id>             unpin an item
@@ -111,7 +112,8 @@ do {
         // Adapters are registered in Sources/AiNewsCore/SourceAdapter.swift (`Adapters.all`).
         // A first refresh takes about a minute: progress on stderr as each source answers,
         // so stdout stays the summary below.
-        let off = try await store.disabledSources()
+        // Off, or the repository ranking that is not chosen (`RepoRanking`): not requested.
+        let off = try await store.inactiveSources()
         let pending = Mutex(Adapters.all.count { !off.contains($0.source) })
         let summary: RefreshSummary
         do {
@@ -130,7 +132,8 @@ do {
             exit(75)
         }
         for result in summary.sources { print("\(result.source): \(printable(result.outcome))") }
-        for source in try await store.disabledSources().sorted() { print("\(source): off") }
+        let unchosen = try await store.repoRanking().other.source
+        for source in try await store.disabledSources().subtracting([unchosen]).sorted() { print("\(source): off") }
         print("removed \(summary.removed) old items")
         if let error = summary.categoriesError { print("arxiv categories: \(printable(error))") }
     case ("list", "papers"?, 2...4):

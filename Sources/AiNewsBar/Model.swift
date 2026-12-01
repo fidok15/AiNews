@@ -244,9 +244,11 @@ final class AppModel: ObservableObject {
             let pinned = try await store.saved()
             let keys = Set(pinned.filter { $0.kind == .news }.compactMap(\.clusterID))
             let stories = try await store.stories(keys.sorted(), now: now)
-            let off = try await store.disabledSources()
+            // The repository ranking that is not chosen is not a source here: no line, no status.
+            let off = try await store.inactiveSources()
+            let ranking = try await store.repoRanking()
             var lines: [SourceLine] = []
-            for adapter in Adapters.all {
+            for adapter in Adapters.all where adapter.source != ranking.other.source {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
                 lines.append(SourceLine(
                     id: adapter.source, name: Fmt.sourceName(adapter.source),
@@ -262,6 +264,7 @@ final class AppModel: ObservableObject {
                 self.papers = papers
                 self.repos = repos
                 self.news = news
+                repoRanking = ranking
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
                 sources = lines
@@ -383,16 +386,45 @@ final class AppModel: ObservableObject {
         sources.filter { (Sources.all[$0.id]?.group ?? .companies) == group }
     }
 
-    /// The sources that feed a tab: Papers and GitHub have one each, News all the others.
-    /// Saved is fed by none: it keeps what was pinned.
+    /// The sources that feed a tab: Papers and GitHub have one each (GitHub the chosen
+    /// ranking's), News all the others. Saved is fed by none: it keeps what was pinned.
     func sources(feeding tab: Tab) -> [SourceLine] {
-        let papers = HFPapersAdapter().source, github = GitHubTrendingAdapter().source
+        let papers = HFPapersAdapter().source, github = Set(RepoRanking.allCases.map(\.source))
         return switch tab {
         case .papers: sources.filter { $0.id == papers }
-        case .github: sources.filter { $0.id == github }
-        case .news: sources.filter { $0.id != papers && $0.id != github }
+        case .github: sources.filter { github.contains($0.id) }
+        case .news: sources.filter { $0.id != papers && !github.contains($0.id) }
         case .saved: []
         }
+    }
+
+    // MARK: Repository ranking
+
+    /// Where the GitHub tab's ranking comes from (`Store.repoRanking`).
+    @Published private(set) var repoRanking = RepoRanking.defaults
+
+    /// The ranking for the gear menu and the settings window, so a change in one shows in
+    /// the other at once.
+    var rankingSetting: Binding<RepoRanking> {
+        Binding(get: { [self] in repoRanking }, set: { [self] ranking in Task { await setRepoRanking(ranking) } })
+    }
+
+    /// Chooses the ranking and fetches it once, like turning a source on: the new source's
+    /// snapshot replaces the old one's unsaved rows (`Store.cleanup`). A refresh that is
+    /// running fetches it in its follow-up pass (`Refresh.run`). With GitHub off nothing is
+    /// fetched: the new source is off too.
+    func setRepoRanking(_ ranking: RepoRanking) async {
+        guard let store, ranking != repoRanking else { return }
+        repoRanking = ranking
+        do {
+            try await store.setRepoRanking(ranking)
+        } catch {
+            errorText = "Could not change the repository ranking (\(error)). Try again."
+            await reload()
+            return
+        }
+        let on = (try? await store.inactiveSources().contains(ranking.source)) == false
+        if on, !refreshing { await refresh() } else { await reload() }
     }
 
     // MARK: Launch at login
@@ -586,7 +618,7 @@ final class AppModel: ObservableObject {
     /// fetched, `distantFuture` when every source is off (nothing is due).
     private func oldestLastFetch() async -> Date? {
         guard let store else { return nil }
-        let off = (try? await store.disabledSources()) ?? []
+        let off = (try? await store.inactiveSources()) ?? []
         var oldest: Date? = off.count < Adapters.all.count ? .distantFuture : Date()
         for adapter in Adapters.all where !off.contains(adapter.source) {
             let fetched = try? await store.sourceState(for: adapter.source)?.lastFetch

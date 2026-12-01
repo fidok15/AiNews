@@ -91,6 +91,12 @@ struct SettingsView: View {
                         toggle(tab.title, outcome: model.outcome(source), isOn: model.enabled([source], name: source.name))
                     }
                 }
+                Picker(selection: model.rankingSetting) {
+                    ForEach(RepoRanking.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Repository ranking")
+                    Text("Only the chosen one is fetched. Trendshift's week and month are the calendar week and month so far.")
+                }
                 let news = model.sources(feeding: .news)
                 toggle("News", outcome: StatusMenu.state(news), isOn: model.enabled(news, name: "news"))
             }

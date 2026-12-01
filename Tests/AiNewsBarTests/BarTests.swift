@@ -6,6 +6,10 @@ import SwiftUI
 import Testing
 @testable import AiNewsBar
 
+/// The sources a refresh asks and the app lists: every adapter but the repository ranking
+/// that is not chosen (`RepoRanking`).
+private let requested = Adapters.all.count - 1
+
 /// Text is the system's label colours on the system's glass, so its contrast is the
 /// system's to keep. The chips are the colours made here, and the glass behind them is
 /// not one colour: it takes the colour of the desktop. So each chip is composited over
@@ -187,7 +191,7 @@ import Testing
     #expect(model.entries.count == 3)
 
     // Every source is listed, and the demo says all of them answered.
-    #expect(model.sources.count == Adapters.all.count)
+    #expect(model.sources.count == requested)
     #expect(model.failedSources.isEmpty && model.statusText == "All sources online")
     model.pose(tab: .news, failing: ["openai"])
     #expect(model.statusText == "1 source failed")
@@ -233,7 +237,7 @@ import Testing
     await model.start()
     model.pose(tab: .news, failing: model.sources.map(\.id), neverFetched: true)
     #expect(model.lastUpdated == nil)
-    #expect(model.statusText == "\(Adapters.all.count) sources failed")
+    #expect(model.statusText == "\(requested) sources failed")
     #expect(model.statusColour == .orange)
 }
 
@@ -372,7 +376,7 @@ private actor Recorder: HTTPClient {
 
     model.select(Tab.news)
     let news = model.sources(feeding: .news).map(\.id)
-    #expect(!news.contains("hf_papers") && !news.contains("github_trending") && news.count == Adapters.all.count - 2)
+    #expect(!news.contains("hf_papers") && !news.contains("github_trending") && news.count == requested - 2)
     await model.setEnabled(false, sources: news, name: "News")
     // Only the demo's Reddit rows are left, a source the app does not fetch.
     #expect(model.tabIsOff && model.entries.allSatisfy { $0.item.source == "reddit" })
@@ -596,7 +600,7 @@ private actor Answers: HTTPClient {
     model.http = Answers()
     await model.refresh()
     #expect(model.lastUpdated == nil)
-    #expect(model.statusText == "\(Adapters.all.count) sources failed")
+    #expect(model.statusText == "\(requested) sources failed")
     #expect(model.statusColour == .orange)
     #expect(model.errorText == "No source answered. Check the connection, then try Refresh again.")
 
@@ -606,7 +610,7 @@ private actor Answers: HTTPClient {
     let openai = try #require(model.sources.first { $0.id == "openai" })
     #expect(model.statusLine(openai) == "OpenAI: no posts in the last 30 days")
     #expect(!model.failedSources.contains { $0.id == "openai" })
-    #expect(model.statusText == "\(Adapters.all.count - 1) sources failed")
+    #expect(model.statusText == "\(requested - 1) sources failed")
     #expect(model.errorText == nil)
 }
 
@@ -1066,4 +1070,30 @@ private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid
     #expect(["header", "tabs", "footer"].allSatisfy { HoldsGlass.seen[$0] != nil }, "\(HoldsGlass.seen)")
     if tab == .papers { #expect(HoldsGlass.seen["topics"] != nil) }
     #expect(HoldsGlass.seen.filter(\.value).isEmpty, "\(HoldsGlass.seen.filter(\.value).keys.sorted())")
+}
+
+/// The repository ranking: one binding for the gear menu and Settings; choosing Trendshift
+/// stores it, makes it GitHub's one source and refreshes once, asking Trendshift and not
+/// GitHub's trending pages.
+@MainActor @Test func choosingTrendshiftFetchesItInsteadOfGitHubTrending() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(demo: false, path: directory.appending(path: "ainews.sqlite").path)
+    model.frozenTime = 1000
+    await model.start()
+    #expect(model.rankingSetting.wrappedValue == .github)
+    #expect(model.sources(feeding: .github).map(\.id) == ["github_trending"])
+
+    let http = Recorder()
+    model.http = http
+    await model.setRepoRanking(.trendshift)
+    #expect(model.rankingSetting.wrappedValue == .trendshift)
+    #expect(try await model.store?.repoRanking() == .trendshift)
+    #expect(model.sources(feeding: .github).map(\.id) == ["trendshift"])
+    #expect(model.sources.count == requested && !model.sources.contains { $0.id == "github_trending" })
+    let urls = await http.urls.map(\.absoluteString)
+    #expect(urls.contains("https://trendshift.io/") && !urls.contains { $0.hasPrefix("https://github.com/trending") })
+    // Its failure is Trendshift's, by name.
+    let trendshift = try #require(model.sources(feeding: .github).first)
+    #expect(model.statusLine(trendshift).hasPrefix("Trendshift: "))
 }

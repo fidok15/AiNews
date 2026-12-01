@@ -191,6 +191,14 @@ protocol Titled { var title: String { get } }
 extension Appearance.Scheme: Titled {}
 extension Appearance.Glass: Titled {}
 extension Appearance.Accent: Titled {}
+extension RepoRanking: Titled {
+    var title: String {
+        switch self {
+        case .github: "GitHub Trending"
+        case .trendshift: "Trendshift"
+        }
+    }
+}
 
 extension Appearance.Scheme {
     /// nil follows the system, live.

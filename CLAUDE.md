@@ -29,7 +29,8 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     `ainews list papers [period] [label]` (a label key such as `audio`),
     `ainews list saved` (in the app's three sections, each headed with its count),
     `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
-    skips the sources turned off in the app and lists them as off; while it runs it
+    skips the sources turned off in the app and lists them as off, and requests only
+    the repository ranking chosen in the app (`RepoRanking`); while it runs it
     names each source as it finishes on stderr, so stdout stays the summary.
   - `AiNewsCoreTests`: tests, written with Swift Testing (`import Testing`,
     `@Test`, `#expect`). XCTest is not available under Command Line Tools.
@@ -86,6 +87,10 @@ A repository (`kind = .repo`) has title `owner/name`, url
 `language` (when GitHub shows one), `stars_total`, `forks`, and `stars_daily` /
 `stars_weekly` / `stars_monthly`, the stars gained in that period. A period's
 key is present only while the repository is on that period's trending page.
+Its `source` is the ranking that fetched it last, `github_trending` or `trendshift`
+(the upsert sets it, see "Trending is a snapshot"). A Trendshift row also has
+`rank_daily` / `rank_weekly` / `rank_monthly`, its place on that period's Trendshift
+page, under the same presence rule.
 
 A Hacker News story is `kind = .news` with `score` = points and in `extra`:
 `hn_url` (the discussion), `hn_points`, `hn_comments`, `hn_author`. The keys
@@ -231,6 +236,15 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   1 light, 2 dark), `glass` (0 regular, 1 solid), `accent` (0 system, then blue, purple,
   pink, orange, green, graphite). Missing, unknown or not a whole number reads as the
   default (system, regular, system), which is the look from before the setting existed.
+  And the repository ranking (`Store.repoRanking`, `Store.setRepoRanking`, `RepoRanking`
+  in `Constants.swift`): `repo_ranking` (0 GitHub trending, 1 Trendshift), missing or
+  unknown reads as GitHub trending. Unlike the refresh settings, the CLI follows it:
+  `ainews refresh` requests only the chosen source and `ainews list repos` lists its
+  snapshot. The source that is not chosen is in `Store.inactiveSources()` with the ones
+  that are off, so the refresh never requests it (every check that `Refresh.run` makes
+  for a source that is off reads this set, a switch during a refresh included). Choosing
+  one hands it the other's on or off (`setRepoRanking`), so the GitHub category keeps its
+  state and its switch only ever writes the chosen source.
 
 Rules, all three are required. Rules 1 and 3 read differently for
 repositories, see "Trending is a snapshot" below.
@@ -289,11 +303,20 @@ the current snapshot instead of 30 days:
   back if it trends again, which is correct for a snapshot.
 - A saved repository that left trending keeps its row and its last numbers,
   shows in Saved only, and is listed again if it returns.
+- Two rankings feed it, GitHub trending and Trendshift, one at a time (the
+  `repo_ranking` setting). A snapshot is one source's: the upsert gives a repository
+  row the `source` of the fetch that stores it (a repository both list moves to the new
+  one), and `Store.repos` reads only the chosen source's rows with that source's newest
+  `fetched_at`, confirmed by that source's `source_state`. Cleanup is unchanged: after a
+  switch, the first refresh stores the new source's snapshot with the newest
+  `fetched_at`, so every unsaved row of the old one goes and saved ones stay. Until that
+  refresh succeeds the tab is empty rather than showing the other ranking's list under
+  this one's name; a later failure of the chosen source leaves its last snapshot listed.
 
 Views. Papers, News and Repos are each split by `Period` (daily, weekly,
 monthly); an item can be in more than one period. Papers and News go by
 `published_at`, where weekly is the last 7 days and monthly the last 30, both
-starting at midnight UTC; Repos go by GitHub's own three trending pages.
+starting at midnight UTC; Repos go by the chosen ranking's own three pages.
 
 - Papers: `Store.papers(period:topics:)`, the 30 most upvoted papers of the
   period, by score. There is no upvote threshold. `published_at` is the day the
@@ -314,13 +337,14 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   the row of a source that is not a community, else the earliest. Daily starts at midnight
   UTC of the day that 24 hours ago falls in, because some sources give dates
   at day precision. Old saved news is in Saved only.
-- Repos: `Store.repos(period:)`, the repositories of the current snapshot
-  that gained the most stars in the period (`stars_<period>`), not the ones
-  with the most stars in total: 10 daily, 20 weekly, 30 monthly
-  (`Constants.repoListLimit(_:)`). GitHub decides what is on a page (15 to 25
-  repositories, in its own order); the view only re-ranks and caps them, so
-  weekly and monthly show fewer than their limit when the page has fewer
-  (16 daily, 15 weekly, 19 monthly on 2026-12-01). No other source pads them. A
+- Repos: `Store.repos(period:)`, the repositories of the chosen ranking's current
+  snapshot: 10 daily, 20 weekly, 30 monthly (`Constants.repoListLimit(_:)`). GitHub
+  trending is re-ranked by the stars gained in the period (`stars_<period>`), not the
+  most stars in total; Trendshift keeps its own order (`rank_<period>`; its score is in
+  the payload but is its own formula and is not shown). Each source decides what is on
+  a page: GitHub 15 to 25 repositories (16 daily, 15 weekly, 19 monthly on
+  2026-12-01), Trendshift 25, so monthly shows at most 25 with Trendshift and the
+  lists are shorter than their limit when the page is. No other source pads them. A
   snapshot the pages last confirmed before the 30 day window is not shown.
   A trending source's `windowCount` is the current snapshot (`Store.trending`).
 - Saved: `Store.saved()`, `saved = 1` in the tabs' order (news, papers,
@@ -357,6 +381,7 @@ The 30 day window, the list sizes (`paperListLimit` 30, `newsListLimit` 20,
 | Lobsters | RSS `lobste.rs/t/ai.rss` | Community; the `ai` tag, 25 stories, about 5 weeks; `<link>` is the article and `<comments>` the discussion; no score, so no threshold |
 | Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
 | GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
+| Trendshift | HTML `trendshift.io/`, `/weekly`, `/monthly` | the other repository ranking, requested only when chosen; Next.js: the list is JSON in the RSC payload (`self.__next_f.push` strings, `"initialData":[...]`), read instead of the markup; 25 rows a page, no paging (`?page=2` is the same list); weekly is the calendar week so far (from Monday), monthly the calendar month so far (`/weekly/2026/48`, `/monthly/2026/11` are past ones), so early in a month monthly is a day or two deep; a row has rank, `full_name`, language (can be null), description (can be empty), total stars, forks and stars gained in the period (and a score, likes, bookmarks, mentions, not used); the markup shows only stars gained and, unlabelled, likes and bookmarks; no `ETag` or `Last-Modified`; robots.txt allows the pages and disallows `/api/` (checked 2026-12-01), the terms forbid no reading but call the rankings Trendshift's; zero repositories on a page is an error |
 | Hacker News | JSON `hn.algolia.com/api/v1/search_by_date` | official Algolia API; stories of all of tech, so the search is the AI filter: one OR query (`optionalWords`) over the terms in `HackerNewsAdapter.terms`, title only, whole words (`queryType=prefixNone`), no typo tolerance, `points>=200`; the adapter repeats the title check; about 160 stories per 30 days, roughly 40% of them opinion and Show HN rather than news; no validators |
 | Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
 | arXiv categories | Atom `export.arxiv.org/api/query?id_list=...&max_results=N` | not a source of items: categories for stored papers, once per paper (`ArxivCategories`); 200 ids per request, 3 s between requests and one at a time (arXiv's API terms: one request every three seconds, a single connection); 5 requests on the first run, afterwards 1 on a refresh that brought new papers and 0 otherwise; an id arXiv has no entry for is stored as empty and not asked again; a failure is reported in `RefreshSummary.categoriesError`, never fails the refresh, and is retried on the next one |
@@ -391,7 +416,10 @@ News and Lobsters stand in for all three as the community sources.
 - GitHub trending is 3 conditional requests per refresh. When some pages
   answer `304` and others do not, the unchanged ones are requested again in
   full (5 requests at most), because the snapshot is only stored whole.
-- A source the user turned off is not requested at all (`disabled_sources`).
+- Trendshift is 3 full requests per refresh while it is the chosen ranking, none
+  otherwise; it sends no validators.
+- A source the user turned off is not requested at all (`disabled_sources`), and
+  neither is the repository ranking that is not chosen.
 - One refresh of a database at a time, across processes: `Refresh.run` takes an
   advisory lock (`flock`) on `<database>.refresh` and throws `RefreshBusy` when
   another refresh holds it. The kernel releases it when the process ends, so a
@@ -616,7 +644,7 @@ is the shortest under it and, for a day or a week only, that busy feeds can miss
 (`SettingsView.backgroundHelp`); Refresh when the popover opens, a toggle, and while on,
 When older than, a `Picker`),
 Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
-"Appearance" below), Sources (Papers, GitHub, News, then each News section with its switch and its sources, each
+"Appearance" below), Sources (Papers, GitHub, Repository ranking, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
@@ -674,8 +702,13 @@ and Increase Contrast change that glass in the system, not in this code.
    reads in three levels, category, section, source. First the categories,
    the tabs that sources feed (`AppModel.sources(feeding:)`): News, a submenu
    whose title says its state ("News: all on", "3 of 21 off", "all off"),
-   then Papers (`hf_papers`) and GitHub (`github_trending`), each a checkmark
-   item, because each has one source. The News submenu starts with one item
+   then Papers (`hf_papers`) and GitHub (the chosen ranking's source,
+   `github_trending` or `trendshift`; the item reads "GitHub: Trendshift: …" when
+   Trendshift is chosen), each a checkmark item, because each has one source, then
+   Repository ranking, a `Picker` with GitHub Trending and Trendshift
+   (`AppModel.rankingSetting`, the same binding as in Settings, so a change in one shows
+   in the other at once; a change refreshes once, like turning a source on, and the
+   source that is not chosen has no line in the status anywhere). The News submenu starts with one item
    that turns all news off, or on when all of it is off, then the sections
    Companies, Labs, Media, Analysis, Community (Hacker News, Lobsters), each
    with its state in its header, one item that turns the section off or on,
@@ -740,7 +773,8 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   end of the line. A topic chip on a row ticks only its label; the same chip
   again, when it is the only one ticked, shows all. Escape also clears it.
 - GitHub: rank, `owner/name`, the description, a language chip, stars gained
-  in the period, total stars. The language chip is tinted with the language's GitHub
+  in the period, total stars, from either ranking (a row without stars gained shows
+  only the total). The language chip is tinted with the language's GitHub
   colour by the same chip rule as a source chip (no dot), also in Saved; a language
   missing from the table gets the neutral chip.
 - Saved: three sections in the tabs' order, News, Papers, GitHub

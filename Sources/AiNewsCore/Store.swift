@@ -167,7 +167,11 @@ public actor Store {
                     WHEN \(news) THEN json_patch(items.extra, excluded.extra)
                     WHEN items.kind = 'paper' THEN \(paperExtra)
                     ELSE excluded.extra END,
-                \(["id", "kind", "source", "title", "summary", "published_at"].map(owned).joined(separator: ", "))
+                \(["id", "kind", "title", "summary", "published_at"].map(owned).joined(separator: ", ")),
+                -- A repository belongs to the ranking that fetched it last (`RepoRanking`), so
+                -- one both rankings list joins the new snapshot when the user switches.
+                source = CASE WHEN items.kind = 'repo' AND excluded.kind = 'repo' THEN excluded.source
+                    WHEN \(publisherTakesOver) OR \(takesOver) THEN excluded.source ELSE items.source END
             WHERE items.kind = excluded.kind OR \(news)
             """
         let sql = """
@@ -233,23 +237,31 @@ public actor Store {
     /// what the pages showed when they last changed.
     private static let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo')"
 
-    /// Repos view: the repositories on GitHub's trending page of the period, at most
-    /// `Constants.repoListLimit(period)`, most stars gained in the period first.
+    /// Repos view: the repositories on the chosen ranking's page of the period
+    /// (`repoRanking`), at most `Constants.repoListLimit(period)`. GitHub trending is
+    /// re-ranked by stars gained in the period; Trendshift keeps its own order
+    /// (`rank_<period>`), then the same tie-break.
     ///
-    /// Only the current snapshot counts, so a repository that left the page (kept because
-    /// it is saved) or left only this period's page (no `stars_<period>` key any more) is
-    /// not listed. A snapshot the pages last confirmed (a fetch that answered, 304
-    /// included) before the 30 day window is not shown at all.
+    /// Only the chosen source's current snapshot counts (its rows with its newest
+    /// `fetched_at`), so a repository that left the page (kept because it is saved) or left
+    /// only this period's page (no `stars_<period>` or `rank_<period>` key any more) is not
+    /// listed, and neither is the other source's last snapshot. A snapshot the pages last
+    /// confirmed (a fetch that answered, 304 included) before the 30 day window is not
+    /// shown at all.
     public func repos(period: Period, now: Date = Date()) throws -> [Item] {
+        let source = try repoRanking().source
         let gained = "CAST(json_extract(extra, '$.stars_\(period.rawValue)') AS INTEGER)"
-        let confirmed = "(SELECT last_fetch FROM source_state WHERE source = '\(GitHubTrendingAdapter.name)')"
+        let rank = "CAST(json_extract(extra, '$.rank_\(period.rawValue)') AS INTEGER)"
+        let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo' AND source = ?1)"
+        let confirmed = "(SELECT last_fetch FROM source_state WHERE source = ?1)"
         return try items(
             """
-            WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) AND MAX(fetched_at, COALESCE(\(confirmed), 0)) >= ?
-                AND \(gained) IS NOT NULL AND \(Self.enabled)
-            ORDER BY \(gained) DESC, score DESC LIMIT ?
+            WHERE kind = 'repo' AND source = ?1 AND fetched_at = \(snapshot)
+                AND MAX(fetched_at, COALESCE(\(confirmed), 0)) >= ?2
+                AND COALESCE(\(rank), \(gained)) IS NOT NULL AND \(Self.enabled)
+            ORDER BY COALESCE(\(rank), 0), \(gained) DESC, score DESC LIMIT ?3
             """,
-            [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit(period)]
+            [source, Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit(period)]
         )
     }
 
@@ -478,6 +490,30 @@ public actor Store {
             glass: stored["glass"].flatMap(Appearance.Glass.init(rawValue:)) ?? defaults.glass,
             accent: stored["accent"].flatMap(Appearance.Accent.init(rawValue:)) ?? defaults.accent
         )
+    }
+
+    /// Where the GitHub tab's ranking comes from. Missing or not a choice reads as GitHub.
+    public func repoRanking() throws -> RepoRanking {
+        try integerSettings()["repo_ranking"].flatMap(RepoRanking.init(rawValue:)) ?? .defaults
+    }
+
+    /// Chooses the ranking. The chosen source takes over the other's on or off, so the
+    /// GitHub category stays as the user left it; the other is then never requested
+    /// (`inactiveSources`). Its rows go at the next cleanup after the new snapshot is stored.
+    public func setRepoRanking(_ ranking: RepoRanking) throws {
+        try transaction {
+            guard try repoRanking() != ranking else { return }
+            let off = try disabledSources().contains(ranking.other.source)
+            try run("INSERT INTO settings VALUES ('repo_ranking', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [ranking.rawValue])
+            try setEnabled(!off, source: ranking.source)
+        }
+    }
+
+    /// What a refresh does not request: the sources that are off and the repository ranking
+    /// that is not chosen.
+    public func inactiveSources() throws -> Set<String> {
+        try disabledSources().union([repoRanking().other.source])
     }
 
     public func setAppearance(_ appearance: Appearance) throws {

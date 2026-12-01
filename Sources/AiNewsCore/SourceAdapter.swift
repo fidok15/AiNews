@@ -53,5 +53,5 @@ public protocol SourceAdapter: Sendable {
 public enum Adapters {
     public static let all: [any SourceAdapter] =
         [HFPapersAdapter()] + RSSAdapter.all
-        + [AnthropicAdapter(), MetaAIAdapter(), GitHubTrendingAdapter(), HackerNewsAdapter()]
+        + [AnthropicAdapter(), MetaAIAdapter(), GitHubTrendingAdapter(), TrendshiftAdapter(), HackerNewsAdapter()]
 }

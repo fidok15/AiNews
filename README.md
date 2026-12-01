@@ -3,7 +3,7 @@
 AiNews is a macOS menu bar app that shows what matters in AI right now: the most upvoted
 papers, posts from the big AI companies and research labs, AI coverage from the tech press,
 analysis newsletters and the AI stories that do well on Hacker News and Lobsters, plus the
-repositories trending on GitHub. You pin what you want to keep; everything else clears
+repositories trending on GitHub, ranked by GitHub Trending or Trendshift. You pin what you want to keep; everything else clears
 itself after 30 days.
 
 <p>
@@ -35,7 +35,9 @@ by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from
 - **GitHub**: the repositories on GitHub's trending pages that gained the most stars in
   the period, the top 10 daily, 20 weekly and 30 monthly, with their language and total
   stars. All of GitHub, not only AI. GitHub's trending page lists only 15 to 25
-  repositories per period, so weekly and monthly can show fewer.
+  repositories per period, so weekly and monthly can show fewer. With Repository ranking
+  set to Trendshift, the tab shows Trendshift's daily, weekly and monthly lists in its own
+  order instead (25 repositories each, so monthly shows at most 25).
 - **Saved**: what you pinned, in three sections, News, Papers and GitHub, most recently
   pinned first. In place of the period switch, Saved has All, News, Papers and GitHub to
   show one kind only. Pinned items are kept with their full text, also after they leave
@@ -151,10 +153,14 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
 | Simon Willison, Latent Space, Import AI | analysis and newsletters | RSS and Atom |
 | Hacker News | AI stories with 200 points or more | Algolia API |
 | Lobsters | stories tagged `ai` | RSS |
-| GitHub trending | all trending repositories, daily, weekly and monthly | trending pages |
+| GitHub trending | all trending repositories, daily, weekly and monthly, by stars gained | trending pages |
+| Trendshift | the same, in Trendshift's own ranking (its week and month are the calendar week and month so far) | trendshift.io pages |
 
-That is 23 sources; arXiv is only asked for the categories of papers already stored. Each
-source can be turned off in the gear menu.
+That is 24 sources; arXiv is only asked for the categories of papers already stored. GitHub
+trending and Trendshift are one choice, Repository ranking in the gear menu and in Settings
+(GitHub Trending by default): only the chosen one is fetched, and switching replaces the
+GitHub tab's list with the other's on the next refresh, which starts at once; pinned
+repositories stay. Each source can be turned off in the gear menu.
 
 ## Privacy
 
@@ -171,7 +177,7 @@ source can be turned off in the gear menu.
   background schedule counts from the last refresh, also across a restart or sleep. Once a
   day or a week still catches every paper and Hacker News story, but news feeds list only
   their latest posts (The Decoder about 2 days, The Verge about 5), so some news can be
-  missed, and GitHub trending is as old as the last refresh. 30 minutes is the most often, because the sources change
+  missed, and the repository ranking is as old as the last refresh. 30 minutes is the most often, because the sources change
   slowly and more often would only repeat requests that return nothing new. Feeds are
   fetched with conditional requests, so an unchanged feed costs one short answer.
 - Everything is stored in one SQLite file on your Mac:
