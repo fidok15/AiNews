@@ -7,8 +7,9 @@ let databasePath = ProcessInfo.processInfo.environment["AINEWS_DB"] ?? Store.def
 
 let help = """
     AiNews \(Constants.version): a menu bar app with what is important in AI right now:
-    breakthrough papers, news from the big AI companies and Hacker News, and the
-    repositories trending on GitHub.
+    the most upvoted papers, posts from the big AI companies and research labs, AI
+    coverage from the tech press, analysis newsletters, the AI stories on Hacker News
+    and Lobsters, and the repositories trending on GitHub.
 
     Usage: ainews [command]
 
@@ -18,8 +19,9 @@ let help = """
       list news [period]      the top AI stories
       list papers [period] [label]
                               the \(Constants.paperListLimit) most upvoted papers, optionally on one label
-      list repos [period]     the \(Constants.repoListLimit(.daily)), \(Constants.repoListLimit(.weekly)) or \(Constants.repoListLimit(.monthly)) top trending repositories, ranked as
-                              set in the app: GitHub trending (most stars gained) or Trendshift
+      list repos [period]     at most \(Constants.repoListLimit(.daily)), \(Constants.repoListLimit(.weekly)) or \(Constants.repoListLimit(.monthly)) trending repositories, in the ranking set
+                              in the app: GitHub trending (by stars gained) or Trendshift
+                              (in its own rank order)
       list saved              everything you pinned, by kind
       save <id>               pin an item (ids are in the lists)
       unsave <id>             unpin an item

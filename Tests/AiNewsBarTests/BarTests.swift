@@ -146,6 +146,10 @@ private let requested = Adapters.all.count - 1
     #expect(Fmt.compact(1240) == "1.2k")
     #expect(Fmt.compact(3980) == "4k")
     #expect(Fmt.compact(48_200) == "48k")
+    #expect(Fmt.compact(1_499) == "1.5k" && Fmt.compact(9_999) == "10k" && Fmt.compact(10_499) == "10k")
+    // No count traps, however large: it rounds by quotient and remainder.
+    #expect(Fmt.compact(Int.max) == "\(Int.max / 1000 + 1)k")
+    #expect(Fmt.compact(Int.max - 500) == "\(Int.max / 1000)k")
 }
 
 @MainActor @Test func demoModelFillsEveryTabAndPinsRoundTrip() async throws {
@@ -540,14 +544,15 @@ private actor Recorder: HTTPClient {
 @MainActor @Test func theEntranceDoesNotPlayAfterThePopoverClosed() async throws {
     let model = AppModel(demo: true)
     await model.start()
+    // Waits for the delayed start itself, not a clock, so a loaded machine cannot fail it.
     model.opened()
     model.closed()
-    try await Task.sleep(for: .milliseconds(150))
+    await model.entrance?.value
     #expect(!model.developed)
     // A fast reopen plays once, from its own open.
     model.opened()
     #expect(!model.developed)
-    try await Task.sleep(for: .milliseconds(150))
+    await model.entrance?.value
     #expect(model.developed)
 }
 
@@ -1054,11 +1059,15 @@ private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid
 
 /// Liquid Glass does not fade: at partial opacity it draws dark until it settles, which
 /// showed as black controls while the popover opened. No view that holds glass may sit
-/// inside the entrance.
-@MainActor @Test(.serialized, arguments: [AiNewsBar.Tab.news, .papers, .saved]) func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab) async throws {
+/// inside the entrance. Each case requires every mark it lays out to have been seen, the
+/// empty state's "Turn on" button included (a tab whose sources are off), so moving one under
+/// the entrance cannot pass because it was never mounted.
+@MainActor @Test(.serialized, arguments: [(AiNewsBar.Tab.news, false), (.papers, false), (.saved, false), (.github, true)])
+func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
+    if off { await model.setEnabled(false, sources: model.sources(feeding: tab).map(\.id), name: tab.title) }
     model.pose(tab: tab, period: .weekly)
     HoldsGlass.seen = [:]
     let host = NSHostingView(rootView: RootView().environmentObject(model))
@@ -1067,8 +1076,8 @@ private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     // The marks were drawn, so the check is not empty.
-    #expect(["header", "tabs", "footer"].allSatisfy { HoldsGlass.seen[$0] != nil }, "\(HoldsGlass.seen)")
-    if tab == .papers { #expect(HoldsGlass.seen["topics"] != nil) }
+    let marks = ["header", "tabs", "footer"] + (tab == .papers ? ["topics"] : []) + (off ? ["turn on"] : [])
+    #expect(marks.allSatisfy { HoldsGlass.seen[$0] != nil }, "\(HoldsGlass.seen)")
     #expect(HoldsGlass.seen.filter(\.value).isEmpty, "\(HoldsGlass.seen.filter(\.value).keys.sorted())")
 }
 
@@ -1096,4 +1105,58 @@ private let darkGrounds: [Hex] = [0x474E91, 0x7E7C8C, 0x1E1E1E, Theme.dark.solid
     // Its failure is Trendshift's, by name.
     let trendshift = try #require(model.sources(feeding: .github).first)
     #expect(model.statusLine(trendshift).hasPrefix("Trendshift: "))
+}
+
+/// A ranking change shows at once: while its refresh runs, the GitHub tab is not the old
+/// ranking's list and the source lines are the new ranking's. A change that lands after the
+/// core refresh returned, while the turning symbol stays on screen, is still fetched before
+/// that refresh ends.
+@MainActor @Test func aRankingChangeShowsAtOnceAndIsFetchedEvenLateInARefresh() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-bar-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(demo: false, path: directory.appending(path: "ainews.sqlite").path)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    let url = "https://github.com/o/r"
+    try await store.upsert([Item(id: Item.makeID(canonicalKey: url), kind: .repo, source: "github_trending", title: "o/r",
+                                 url: url, publishedAt: Date(), score: 5, extra: ["stars_weekly": "3"], fetchedAt: Date())])
+    try await store.setSourceState(SourceState(source: "github_trending", lastFetch: Date()))
+    await model.reload(animated: false)
+    #expect(model.repos[.weekly]?.map(\.title) == ["o/r"])
+
+    let http = Recorder()
+    model.http = http
+    let choosing = Task { await model.setRepoRanking(.trendshift) }
+    try await until { model.refreshing }
+    #expect(model.repos.values.allSatisfy { $0.isEmpty })
+    #expect(model.sources(feeding: .github).map(\.id) == ["trendshift"])
+    await choosing.value
+
+    // Every source fails here, so the core refresh has returned once the error is set; the
+    // turning symbol is still on screen.
+    model.errorText = nil
+    let running = Task { await model.refresh() }
+    try await until { model.refreshing && model.errorText != nil }
+    let asked = await http.urls.count
+    await model.setRepoRanking(.github)
+    #expect(model.refreshing)
+    await running.value
+    #expect(await http.urls.dropFirst(asked).contains { $0.absoluteString.hasPrefix("https://github.com/trending") })
+    #expect(!model.refreshing)
+}
+
+/// Two refresh settings changed in quick succession both land: each change writes only its
+/// own key, so the second, made from the settings shown before the first was stored, does
+/// not write the first one back.
+@MainActor @Test func twoQuickRefreshSettingChangesBothLand() async throws {
+    let (model, _, _, directory) = try await liveModel(RefreshSettings(background: 0, onOpen: true, openAge: 900))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    model.refreshSetting(\.background).wrappedValue = 86_400
+    model.refreshSetting(\.openAge).wrappedValue = 300
+    let both = RefreshSettings(background: 86_400, onOpen: true, openAge: 300)
+    try await until { model.refreshSettings == both }
+    #expect(try await model.store?.refreshSettings() == both)
+    #expect(model.backgroundInterval == 86_400)
+    await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
 }

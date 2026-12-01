@@ -94,19 +94,34 @@ public struct GitHubTrendingAdapter: SourceAdapter {
         var gained: Int  // stars gained in the page's period
     }
 
+    /// `owner/name` as GitHub allows it, without a dot segment: the name becomes a GitHub
+    /// url, so `..` or `.` would point somewhere else. Shared with `TrendshiftAdapter`.
+    static func isRepoName(_ name: String) -> Bool {
+        name.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil
+            && !name.split(separator: "/").contains { $0 == "." || $0 == ".." }
+    }
+
     /// The repositories of one trending page, in page order. Each is an
     /// `<article class="Box-row">`; description and language are optional on the page.
-    /// A row without a name or without its "N stars today / this week / this month" line
-    /// is skipped, so a changed layout ends as an empty list and the fetch throws.
+    /// A page is one clean ranking or nothing: a row without a valid name or without its
+    /// "N stars today / this week / this month" line, or a repository twice, empties the
+    /// list, so a changed layout ends as an error of the fetch and a partial page never
+    /// replaces a whole snapshot.
     static func repos(html: String) -> [Repo] {
-        ScrapedHTML.matches(#"<article[^>]*class="[^"]*\bBox-row\b[^"]*"[^>]*>(.*?)</article>"#, in: html).compactMap { row in
+        let rows = rows(html: html)
+        guard rows.allSatisfy({ $0 != nil }), Set(rows.map { $0?.name }).count == rows.count else { return [] }
+        return rows.compactMap { $0 }
+    }
+
+    private static func rows(html: String) -> [Repo?] {
+        ScrapedHTML.matches(#"<article[^>]*class="[^"]*\bBox-row\b[^"]*"[^>]*>(.*?)</article>"#, in: html).map { row in
             let row = row[0]
             let first = { (pattern: String) in ScrapedHTML.matches(pattern, in: row).first }
             let number = { (text: String?) in text.flatMap { Int($0.replacingOccurrences(of: ",", with: "")) } }
             let counter = { (path: String) in
                 number(first(#"href="/[^"]+/\#(path)"[^>]*>(?:\s|<svg.*?</svg>)*([\d,]+)\s*</a>"#)?[0])
             }
-            guard let name = first(#"<h2[^>]*>\s*<a[^>]*\shref="/([^"/]+/[^"/]+)""#)?[0],
+            guard let name = first(#"<h2[^>]*>\s*<a[^>]*\shref="/([^"/]+/[^"/]+)""#)?[0], isRepoName(name),
                 let gained = number(first(#"([\d,]+)\s+stars?\s+(?:today|this week|this month)"#)?[0])
             else { return nil }
             // `<p `, not `<path`. The description can hold links: drop the tags, keep the text.

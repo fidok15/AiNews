@@ -41,12 +41,27 @@ public enum Canonical {
         return true
     }
 
+    /// Counts kept in `extra`: stars, forks, ranks, points, comments.
+    static let countKeys = ["stars_total", "forks", "github_stars", "hn_points", "hn_comments", "num_comments"]
+        + Period.allCases.flatMap { ["stars_\($0.rawValue)", "rank_\($0.rawValue)"] }
+
+    /// A count from a source is remote text too: kept only when it is a whole number from 0
+    /// to `Constants.maxCount`.
+    static func count(_ value: Int?) -> Int? {
+        value.flatMap { (0...Constants.maxCount).contains($0) ? $0 : nil }
+    }
+
     /// The items of one fetch as they are stored: each goes through `item`, then one whose
-    /// url is not a web URL is dropped, and so is a link in `extra` that is not one.
+    /// url is not a web URL is dropped, and so is a link in `extra` that is not one, and a
+    /// score or a count in `extra` that is negative, absurd or not a whole number.
     public static func items(_ items: [Item]) -> [Item] {
         items.map(item).filter { isWebURL($0.url) }.map { item in
             var item = item
             for key in linkKeys where item.extra[key].map(isWebURL) == false { item.extra[key] = nil }
+            for key in countKeys where item.extra[key] != nil && count(item.extra[key].flatMap { Int($0) }) == nil {
+                item.extra[key] = nil
+            }
+            item.score = count(item.score)
             return item
         }
     }
