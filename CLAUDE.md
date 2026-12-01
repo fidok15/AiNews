@@ -314,10 +314,13 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
   the row of a source that is not a community, else the earliest. Daily starts at midnight
   UTC of the day that 24 hours ago falls in, because some sources give dates
   at day precision. Old saved news is in Saved only.
-- Repos: `Store.repos(period:)`, the 10 repositories of the current snapshot
-  that gained the most stars in the period (`stars_<period>`), not the 10
-  with the most stars in total. GitHub decides what is on a page (15 to 25
-  repositories, in its own order); the view only re-ranks and caps them. A
+- Repos: `Store.repos(period:)`, the repositories of the current snapshot
+  that gained the most stars in the period (`stars_<period>`), not the ones
+  with the most stars in total: 10 daily, 20 weekly, 30 monthly
+  (`Constants.repoListLimit(_:)`). GitHub decides what is on a page (15 to 25
+  repositories, in its own order); the view only re-ranks and caps them, so
+  weekly and monthly show fewer than their limit when the page has fewer
+  (16 daily, 15 weekly, 19 monthly on 2026-12-01). No other source pads them. A
   snapshot the pages last confirmed before the 30 day window is not shown.
   A trending source's `windowCount` is the current snapshot (`Store.trending`).
 - Saved: `Store.saved()`, `saved = 1` in the tabs' order (news, papers,
@@ -326,7 +329,7 @@ starting at midnight UTC; Repos go by GitHub's own three trending pages.
 Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
 
 The 30 day window, the list sizes (`paperListLimit` 30, `newsListLimit` 20,
-`repoListLimit` 10) and the period lengths are named constants in one place
+`repoListLimit(period)` 10 daily, 20 weekly, 30 monthly) and the period lengths are named constants in one place
 (`Constants`).
 
 ## Sources
@@ -702,7 +705,7 @@ and Increase Contrast change that glass in the system, not in this code.
    arrow key, release build), and `theListBuildsOnlyTheRowsOnScreen` keeps it
    lazy: every row built is among the first twelve, nothing further down (`Row.made`,
    in debug builds only). The app holds only the capped lists: 3 × 20 stories
-   with their other sources, 3 × 30 papers, 3 × 10 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
+   with their other sources, 3 × 30 papers, 10 + 20 + 30 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the

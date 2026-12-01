@@ -18,7 +18,7 @@ let help = """
       list news [period]      the top AI stories
       list papers [period] [label]
                               the \(Constants.paperListLimit) most upvoted papers, optionally on one label
-      list repos [period]     the \(Constants.repoListLimit) repositories that gained the most stars
+      list repos [period]     the \(Constants.repoListLimit(.daily)), \(Constants.repoListLimit(.weekly)) or \(Constants.repoListLimit(.monthly)) repositories that gained the most stars
       list saved              everything you pinned, by kind
       save <id>               pin an item (ids are in the lists)
       unsave <id>             unpin an item

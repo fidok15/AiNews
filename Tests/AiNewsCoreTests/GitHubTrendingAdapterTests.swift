@@ -287,9 +287,9 @@ private final class Clock: @unchecked Sendable {
 
     // MARK: Store.repos
 
-    @Test func reposPeriodsReturnTheTopTenByStarsGained() async throws {
+    @Test func reposPeriodsRankByStarsGained() async throws {
         try await withStore { store in
-            #expect(Constants.repoListLimit == 10)
+            #expect(Constants.repoListLimit(.daily) == 10)
             #expect(try await store.repos(period: .weekly, now: now).isEmpty)
 
             func repo(_ n: Int, extra: [String: String], fetchedAt: Date = now) -> Item {
@@ -318,10 +318,31 @@ private final class Clock: @unchecked Sendable {
                 try await store.repos(period: period, now: now).map { Int($0.title.dropFirst("owner/repo".count))! }
             }
             #expect(try await numbers(.daily) == Array(1...10))
-            #expect(try await numbers(.weekly) == [13] + Array((4...12).reversed()))
-            #expect(try await numbers(.monthly) == Array((2...11).reversed()))
+            // Weekly and monthly hold all the page has, fewer than their limits.
+            #expect(try await numbers(.weekly) == [13] + Array((1...12).reversed()))
+            #expect(try await numbers(.monthly) == Array((1...11).reversed()) + [12])
             // A snapshot older than the window is not shown.
             #expect(try await store.repos(period: .daily, now: now.addingTimeInterval(32 * 86_400)).isEmpty)
+        }
+    }
+
+    @Test func eachReposPeriodIsCappedAtItsOwnLimit() async throws {
+        #expect(Period.allCases.map(Constants.repoListLimit) == [10, 20, 30])
+        try await withStore { store in
+            // 35 repositories on every page, more than any period's limit.
+            try await store.upsert((1...35).map { n in
+                let url = "https://github.com/owner/repo\(n)"
+                return Item(
+                    id: Item.makeID(canonicalKey: url), kind: .repo, source: "github_trending", title: "owner/repo\(n)",
+                    url: url, publishedAt: now, score: 1_000 - n,
+                    extra: ["stars_daily": "\(100 - n)", "stars_weekly": "\(200 - n)", "stars_monthly": "\(300 - n)"],
+                    fetchedAt: now
+                )
+            })
+            for period in Period.allCases {
+                let titles = try await store.repos(period: period, now: now).map(\.title)
+                #expect(titles == (1...Constants.repoListLimit(period)).map { "owner/repo\($0)" })
+            }
         }
     }
 }

@@ -13,8 +13,16 @@ public enum Constants {
     /// Each News list shows at most this many stories. A story is a cluster with its
     /// other sources folded beneath it, so a list can hold more items than this.
     public static let newsListLimit = 20
-    /// Each Repos list shows at most this many repositories.
-    public static let repoListLimit = 10
+    /// Each Repos list shows at most this many repositories: 10 daily, 20 weekly, 30 monthly.
+    /// GitHub's trending page of a period lists only 15 to 25 repositories, so weekly and
+    /// monthly often show fewer; the view only caps what the snapshot holds.
+    public static func repoListLimit(_ period: Period) -> Int {
+        switch period {
+        case .daily: 10
+        case .weekly: 20
+        case .monthly: 30
+        }
+    }
     /// How far back the weekly and monthly lists reach.
     public static let weekDays = 7
     public static let monthDays = 30
