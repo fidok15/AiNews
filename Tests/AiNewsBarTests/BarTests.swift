@@ -155,7 +155,7 @@ import Testing
     #expect(Set(papers.map { $0.map(\.id) }).count == 3)
     #expect(Set(repos.map { $0.map(\.id) }).count == 3)
     #expect(papers.allSatisfy { !$0.isEmpty && $0.count <= Constants.paperListLimit })
-    #expect(repos.allSatisfy { !$0.isEmpty && $0.count <= Constants.repoListLimit })
+    #expect(zip(Period.allCases, repos).allSatisfy { !$1.isEmpty && $1.count <= Constants.repoListLimit($0) })
 
     // A company post leads its cluster, with the community threads folded under it.
     let rows = model.news[.weekly] ?? []

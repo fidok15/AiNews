@@ -32,8 +32,10 @@ by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from
   menu above the list shows only papers with the labels you tick; clicking a label on a row
   shows only that label. The upvotes open the paper on Hugging Face, the GitHub stars its
   code.
-- **GitHub**: the 10 repositories on GitHub's trending pages that gained the most stars in
-  the period, with their language and total stars. All of GitHub, not only AI.
+- **GitHub**: the repositories on GitHub's trending pages that gained the most stars in
+  the period, the top 10 daily, 20 weekly and 30 monthly, with their language and total
+  stars. All of GitHub, not only AI. GitHub's trending page lists only 15 to 25
+  repositories per period, so weekly and monthly can show fewer.
 - **Saved**: what you pinned, in three sections, News, Papers and GitHub, most recently
   pinned first. In place of the period switch, Saved has All, News, Papers and GitHub to
   show one kind only. Pinned items are kept with their full text, also after they leave
@@ -93,7 +95,7 @@ ainews refresh                 fetch every source that is on now
 ainews list news [period]      the top AI stories
 ainews list papers [period] [label]
                                the 30 most upvoted papers, optionally on one label
-ainews list repos [period]     the 10 repositories that gained the most stars
+ainews list repos [period]     the 10, 20 or 30 repositories that gained the most stars
 ainews list saved              everything you pinned, by kind
 ainews save <id>               pin an item (ids are in the lists)
 ainews unsave <id>             unpin an item

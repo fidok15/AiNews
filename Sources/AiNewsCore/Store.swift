@@ -234,7 +234,7 @@ public actor Store {
     private static let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo')"
 
     /// Repos view: the repositories on GitHub's trending page of the period, at most
-    /// `Constants.repoListLimit`, most stars gained in the period first.
+    /// `Constants.repoListLimit(period)`, most stars gained in the period first.
     ///
     /// Only the current snapshot counts, so a repository that left the page (kept because
     /// it is saved) or left only this period's page (no `stars_<period>` key any more) is
@@ -249,7 +249,7 @@ public actor Store {
                 AND \(gained) IS NOT NULL AND \(Self.enabled)
             ORDER BY \(gained) DESC, score DESC LIMIT ?
             """,
-            [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit]
+            [Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit(period)]
         )
     }
 
