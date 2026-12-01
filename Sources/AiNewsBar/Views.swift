@@ -700,7 +700,7 @@ struct Row: View {
                         .buttonStyle(Press())
                         .accessibilityLabel("\(entry.others.count + 1) sources carry this")
                 }
-                if item.isCommunity, let discussion = item.discussion {
+                if let discussion = item.ownDiscussion {
                     dot
                     Button { model.openDiscussion(discussion) } label: {
                         HStack(spacing: 5) {

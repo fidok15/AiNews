@@ -328,7 +328,7 @@ final class AppModel: ObservableObject {
     /// own row already has its thread in its facts line.
     func discussions(_ entry: Entry) -> [Discussion] {
         let off = Set(sources.filter { !$0.enabled }.map(\.id))
-        var seen: Set<String> = entry.item.isCommunity ? Set([entry.item.discussion?.source].compactMap { $0 }) : []
+        var seen = Set([entry.item.ownDiscussion?.source].compactMap { $0 })
         return ([entry.item] + entry.others).flatMap(\.discussions)
             .filter { !off.contains($0.source) && seen.insert($0.source).inserted }
     }

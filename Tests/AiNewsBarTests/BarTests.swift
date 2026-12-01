@@ -301,17 +301,27 @@ private let requested = Adapters.all.count - 1
     func news(_ source: String, score: Int? = nil, _ extra: [String: String]) -> Item {
         Item(id: "x", kind: .news, source: source, title: "t", url: "https://example.com", publishedAt: .now, score: score, extra: extra)
     }
-    let lobsters = try #require(news("lobsters", ["lobsters_url": "https://lobste.rs/s/abc"]).discussion)
+    let lobsters = try #require(news("lobsters", ["lobsters_url": "https://lobste.rs/s/abc"]).ownDiscussion)
     #expect(lobsters.community == "Lobsters" && lobsters.url == "https://lobste.rs/s/abc")
     #expect(lobsters.points == nil && lobsters.comments == nil)
-    #expect(news("lobsters", [:]).isCommunity)
 
-    // A company row that both communities link to shows Hacker News, with its numbers.
+    // A company row that both communities link to lists Hacker News first, with its numbers,
+    // and has no thread of its own for the facts line.
     let merged = news("simon_willison", score: 420, ["hn_url": "https://news.ycombinator.com/item?id=1", "hn_comments": "77", "lobsters_url": "https://lobste.rs/s/abc"])
-    let hn = try #require(merged.discussion)
+    let hn = try #require(merged.discussions.first)
     #expect(hn.community == "Hacker News" && hn.points == 420 && hn.comments == 77)
-    #expect(!merged.isCommunity)
-    #expect(news("openai", [:]).discussion == nil)
+    #expect(merged.ownDiscussion == nil)
+    #expect(news("openai", [:]).ownDiscussion == nil)
+
+    // A Lobsters row that Hacker News merged into (the staged "AI is Now Smarter than Me"):
+    // its own thread is Lobsters', without numbers, never Hacker News's points and comments.
+    let both = ["hn_url": "https://news.ycombinator.com/item?id=2", "hn_points": "247", "hn_comments": "246",
+                "lobsters_url": "https://lobste.rs/s/xyz"]
+    let own = try #require(news("lobsters", score: 247, both).ownDiscussion)
+    #expect(own.community == "Lobsters" && own.url == "https://lobste.rs/s/xyz" && own.points == nil && own.comments == nil)
+    // The mirror: a Hacker News row that Lobsters links to keeps Hacker News's thread.
+    let mirror = try #require(news("hackernews", score: 247, both).ownDiscussion)
+    #expect(mirror.community == "Hacker News" && mirror.points == 247 && mirror.comments == 246)
 }
 
 @MainActor @Test func onlyWebLinksAreOpened() {
@@ -533,8 +543,19 @@ private actor Recorder: HTTPClient {
     let led = Entry(item: news("hackernews", hn), others: [news("lobsters", lobsters), news("deepmind", [:])])
     #expect(model.discussions(led).map(\.community) == ["Lobsters"])
 
+    // A row one community owns and the other merged into: the owner's thread is in the facts
+    // line, the other's gets its own line with its own numbers.
+    let both = hn.merging(lobsters) { $1 }.merging(["hn_points": "247", "hn_comments": "246"]) { $1 }
+    let lobstersRow = Entry(item: news("lobsters", both))
+    let lines = model.discussions(lobstersRow)
+    #expect(lines.map(\.community) == ["Hacker News"])
+    #expect(lines.first?.points == 247 && lines.first?.comments == 246)
+    let hnRow = Entry(item: news("hackernews", both))
+    #expect(model.discussions(hnRow).map(\.community) == ["Lobsters"])
+
     await model.setEnabled(false, source: "hackernews")
     #expect(model.discussions(merged).map(\.community) == ["Lobsters"])
+    #expect(model.discussions(lobstersRow).isEmpty)
     await model.setEnabled(false, source: "lobsters")
     #expect(model.discussions(merged).isEmpty && model.discussions(led).isEmpty)
 }

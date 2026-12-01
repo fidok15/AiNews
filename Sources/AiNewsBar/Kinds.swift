@@ -58,10 +58,6 @@ struct Discussion {
 }
 
 extension Item {
-    /// Posts of a community (Hacker News, Lobsters, Reddit): they link to an article and
-    /// carry a discussion.
-    var isCommunity: Bool { Item.communities.contains(source) || source == "reddit" }
-
     /// Every community discussing this story, Hacker News first. Lobsters' feed has no
     /// points or counts.
     var discussions: [Discussion] {
@@ -81,8 +77,9 @@ extension Item {
         ].compactMap { $0 }
     }
 
-    /// The first community discussing this story.
-    var discussion: Discussion? { discussions.first }
+    /// The thread of the community that owns this row, from that community's own keys: on a
+    /// Lobsters row that Hacker News merged into, Lobsters' thread, never Hacker News's numbers.
+    var ownDiscussion: Discussion? { discussions.first { $0.source == source } }
 }
 
 extension Kind {
