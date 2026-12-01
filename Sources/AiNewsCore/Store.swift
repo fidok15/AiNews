@@ -65,10 +65,10 @@ public actor Store {
             throw StoreError(description: message)
         }
         do {
-            // `saved_at` came after the first release. Adding the column touches no row; the
+            // `saved_at` was added after the first version of the schema. Adding the column touches no row; the
             // items saved before it get their publication date, the order Saved had until then.
             try Self.addColumn(handle, "items", "saved_at REAL", then: "UPDATE items SET saved_at = published_at WHERE saved = 1")
-            // `owed` came after the first release too: nothing is owed yet.
+            // `owed` was added after it too: nothing is owed yet.
             try Self.addColumn(handle, "source_state", "owed TEXT")
         } catch {
             sqlite3_close(handle)

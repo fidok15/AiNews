@@ -646,6 +646,7 @@ private actor Answers: HTTPClient {
     let model = AppModel(demo: false, path: path)
     model.frozenTime = 1000
     await model.start()
+    #expect(model.emptyText == "Nothing here yet.\nRefresh to fetch the first items.")
     let other = try Store(path: path)
     let (release, releaseNow) = AsyncStream.makeStream(of: Void.self)
     let (started, startedNow) = AsyncStream.makeStream(of: Void.self)
@@ -665,6 +666,12 @@ private actor Answers: HTTPClient {
     // Said, not silent: the status and the menu bar icon's menu both name the wait.
     #expect(model.waitingForOtherRefresh)
     #expect(model.statusText == "Waiting for another refresh")
+    // The first fetch is running: the empty list says so instead of asking for a refresh.
+    for tab in [Tab.news, .papers, .github] {
+        model.select(tab)
+        #expect(model.entries.isEmpty)
+        #expect(model.emptyText == "Fetching the first items.\nThis can take about a minute.")
+    }
     let refresh = AppDelegate.menu(model, bundled: false, now: Date(), target: nil).items[1]
     #expect(!refresh.isEnabled && refresh.subtitle == "Waiting for another refresh to finish")
     releaseNow.yield()

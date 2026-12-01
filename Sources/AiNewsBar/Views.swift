@@ -368,7 +368,8 @@ extension AppModel {
             enabledSources.isEmpty ? "Every source is off.\nTurn sources on in the gear menu."
                 : tabIsOff ? (tab == .news ? "Every news source is off.\nTurn them on here or in the gear menu."
                     : "\(sources(feeding: tab).first?.name ?? "Its source") is off.\nTurn it on here or in the gear menu.")
-                : (lastUpdated == nil ? "Nothing here yet.\nRefresh to fetch the first items."
+                : (lastUpdated == nil ? (refreshing ? "Fetching the first items.\nThis can take about a minute."
+                    : "Nothing here yet.\nRefresh to fetch the first items.")
                 : tab == .papers && !topics.isEmpty ? "No papers on these topics in this period.\nShow all topics, or try a longer period."
                 : "Nothing in this period.\nTry a longer one.")
         }

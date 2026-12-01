@@ -38,8 +38,11 @@ jobs:
 
       # Fails when no test ran, so a test target that stops compiling or being found
       # cannot pass as an empty run.
+      # bash with pipefail: a failing swift test fails the step, not only tee.
       - name: Test
+        shell: bash
         run: |
+          set -o pipefail
           swift test 2>&1 | tee test.log
           if ! grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' test.log \
             || grep -Eq 'Test run with 0 tests' test.log; then

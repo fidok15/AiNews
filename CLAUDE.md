@@ -199,12 +199,12 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   either is handled the same way (rule 2). One more column, `saved_at`, not on
   `Item`: when the item was saved, set by `Store.setSaved` (saving again keeps the
   first time, unsaving clears it) and by an upsert of an item that arrives saved
-  (its `fetched_at`). It came after the first release: opening a database without it
+  (its `fetched_at`). It was added after the first version of the schema: opening a database without it
   adds it in one transaction and gives the rows already saved their `published_at`
   (the order Saved had), so no saved row is lost or changed otherwise. When two
   processes migrate at once, the one that loses finds the column and goes on.
 - `source_state(source, etag, last_modified, last_fetch, owed)`: for conditional GET,
-  and what a source still owes (above). `owed` came after the first release and is
+  and what a source still owes (above). `owed` was added after the first version of the schema and is
   added on open like `saved_at`: one `BEGIN IMMEDIATE` transaction that looks for the
   column again inside it, so two processes opening the file at once migrate once.
 - `disabled_sources(source)`: the sources the user turned off in the gear menu, one
@@ -236,8 +236,8 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   which are 0 and nil while it is on, so the two stored automatic values are kept for
   switching back). A missing key, or a value that is not one of the choices
   (`RefreshSettings.backgroundChoices`, `openAgeChoices`) or not a whole number, reads as
-  its default, which is the constant in `Constants`. It came after the first release as a
-  new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
+  its default, which is the constant in `Constants`. It was added after the first version of the
+  schema as a new table (`CREATE TABLE IF NOT EXISTS`), so opening an older database touches no row.
   The CLI does not read it: `ainews refresh` always refreshes.
   The same table holds the appearance (`Store.appearance`, `Store.setAppearance`,
   `Appearance` in `Constants.swift`), each the raw value of its enum: `theme` (0 system,
@@ -548,7 +548,8 @@ which sets no quarantine attribute. Nothing removes a quarantine attribute.
 
 - Layout. `AiNews.app/Contents/MacOS/` holds `AiNewsBar` (the bundle's
   executable) and `ainews`; `Contents/Resources/install.sh` is a copy of
-  `scripts/install.sh`. `Info.plist` (written by `scripts/release.sh`):
+  `scripts/install.sh` and `Contents/Resources/LICENSE` of `LICENSE` (the MIT notice
+  travels with every copy; `scripts/release.sh` checks it is in the zip). `Info.plist` (written by `scripts/release.sh`):
   `io.github.fidok15.AiNews`, `LSUIElement`, `LSMinimumSystemVersion` 27.0,
   `CFBundleIconFile` `AppIcon`. `Contents/Resources/AppIcon.icns` is drawn at build
   time by `scripts/icon.swift` (the `brain` symbol, white, on a blue rounded square)
