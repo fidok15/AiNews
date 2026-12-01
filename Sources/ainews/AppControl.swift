@@ -139,6 +139,14 @@ enum AppControl {
     static var bin: URL { home.appending(path: ".local/bin") }
     static var link: URL { bin.appending(path: "ainews") }
 
+    /// Whether a link that holds `destination` (relative to the link's folder or absolute)
+    /// leads to `target`. Compared resolved, so `/var/...` and `/private/var/...` are one path.
+    static func link(_ destination: String?, at link: URL, reaches target: URL) -> Bool {
+        guard let destination else { return false }
+        let resolved = URL(fileURLWithPath: destination, relativeTo: link.deletingLastPathComponent())
+        return resolved.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path
+    }
+
     /// Copies this bundle into the applications folder (`~/Applications`, or `AINEWS_APPS`)
     /// and links `ainews` into `~/.local/bin`. The old app is swapped for the new one in a
     /// single rename, so there is never a half-replaced app; if it was running, it restarts.
@@ -163,7 +171,7 @@ enum AppControl {
         let target = try await place(source, in: folder)
 
         let cli = target.appending(path: "Contents/MacOS/ainews")
-        guard existingLink != cli.path else { return }
+        guard !link(existingLink, at: link, reaches: cli) else { return }
         try fileManager.createDirectory(at: bin, withIntermediateDirectories: true)
         if existingLink != nil { try fileManager.removeItem(at: link) }
         try fileManager.createSymbolicLink(at: link, withDestinationURL: cli)

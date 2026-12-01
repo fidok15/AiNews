@@ -48,9 +48,14 @@ The Daily, Weekly and Monthly switch picks the period for News, Papers and GitHu
 
 ## Install
 
+Needs macOS 27 on a Mac with Apple silicon.
+
 ```sh
-curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
+curl -q -fsSLo install.sh https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh && sh install.sh
 ```
+
+Downloading the script to a file first means a failed download stops there, and you can read
+`install.sh` before running it.
 
 The script downloads the newest release from GitHub, checks its SHA-256 against the checksum
 published with the release, puts `AiNews.app` in `~/Applications` and links `ainews` into
@@ -256,11 +261,16 @@ Homebrew is planned, not available: there is no tap yet.
 ## Releasing
 
 The version is `Constants.version` in `Sources/AiNewsCore/Constants.swift`. After changing it
-on `main`, push a tag with the same version:
+on `main`, tag the reviewed commit on `main` (not whatever is checked out) with the same
+version, check it, and push the tag once:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git fetch origin && git tag v0.1.0 <reviewed-main-sha>
+git rev-parse 'v0.1.0^{commit}' && git push origin refs/tags/v0.1.0
 ```
+
+The workflow refuses a tag whose commit is not on `main`. The repository's tag rules
+keep a pushed tag from being moved or deleted, so check before pushing.
 
 The Release workflow builds the archive on GitHub's `xcode-27` runner (macOS 27) and
 attaches `AiNews.zip`, `AiNews.zip.sha256` and the filled-in Homebrew cask `ainews.rb` to a

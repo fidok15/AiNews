@@ -184,6 +184,25 @@ private func steps(
     }
 }
 
+// The stored link and the new target can name one file by two paths (/var and /private/var
+// on macOS); that is not a reason to relink and print the PATH advice again.
+@Test func aLinkToTheSameFileByAnotherPathNeedsNoRelink() async throws {
+    try await withFolder { folder in
+        let cli = folder.appending(path: "AiNews.app/Contents/MacOS/ainews")
+        try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: cli)
+        let alias = folder.appending(path: "alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let link = folder.appending(path: "bin/ainews")
+        let otherSpelling = alias.appending(path: "AiNews.app/Contents/MacOS/ainews").path
+        #expect(otherSpelling != cli.path)
+        #expect(AppControl.link(otherSpelling, at: link, reaches: cli))
+        #expect(AppControl.link("../AiNews.app/Contents/MacOS/ainews", at: link, reaches: cli))
+        #expect(!AppControl.link(folder.appending(path: "Other.app/Contents/MacOS/ainews").path, at: link, reaches: cli))
+        #expect(!AppControl.link(nil, at: link, reaches: cli))
+    }
+}
+
 @Test func updateRefusesARenamedBundle() throws {
     #expect(try AppControl.updateFolder(for: URL(fileURLWithPath: "/Users/x/Applications/AiNews.app")).path
         == "/Users/x/Applications")

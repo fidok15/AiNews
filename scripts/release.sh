@@ -32,6 +32,8 @@ rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/AiNewsBar" "$bin/ainews" "$app/Contents/MacOS/"
 cp scripts/install.sh "$app/Contents/Resources/"
+# The MIT licence asks for its notice in every copy, so the app carries it.
+cp LICENSE "$app/Contents/Resources/"
 # The icon is drawn from the brain SF Symbol at build time; nothing is downloaded.
 swift scripts/icon.swift dist/AppIcon.iconset
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" dist/AppIcon.iconset
@@ -73,6 +75,8 @@ codesign --verify --strict "$app"
 # Whoever unpacks by hand uses unzip, not ditto: the signature must hold after that too.
 unzip -q dist/AiNews.zip -d dist/unzip-check
 codesign --verify --deep --strict dist/unzip-check/AiNews.app
+cmp -s LICENSE dist/unzip-check/AiNews.app/Contents/Resources/LICENSE \
+    || { echo "release: the archive has no LICENSE" >&2; exit 1; }
 rm -rf dist/unzip-check
 sha=$(cut -d' ' -f1 dist/AiNews.zip.sha256)
 
@@ -87,4 +91,4 @@ echo "  dist/ainews.rb   the Homebrew cask for this build"
 [ "${1:-}" = --publish ] || exit 0
 gh release create "v$version" dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb \
     --repo fidok15/AiNews --target "$(git rev-parse HEAD)" --title "AiNews $version" \
-    --notes "Install or update: curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
+    --notes "Install or update: curl -q -fsSLo install.sh https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh && sh install.sh"

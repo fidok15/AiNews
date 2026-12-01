@@ -21,6 +21,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # Tags cannot be moved or deleted (tag rules), so a tag on the wrong commit stops here.
+      - name: Check the tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          if [ "$status" != identical ] && [ "$status" != behind ]; then
+            echo "::error::$GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main ($status). Nothing was released."
+            exit 1
+          fi
+
       - name: Check the tag matches the version
         run: |
           version=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/AiNewsCore/Constants.swift)
@@ -35,15 +46,39 @@ jobs:
       - name: Build
         run: scripts/release.sh
 
+      # Also correct on a rerun: a draft left by a failed upload gets all three files from
+      # this one build and is published; a published release must hold all three, with a
+      # zip that matches its checksum.
       - name: Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A release made locally with scripts/release.sh --publish is left as it is.
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME exists already; nothing to do."
-            exit 0
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          files=(dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb)
+          notes="Install or update: curl -q -fsSLo install.sh https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh && sh install.sh"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "AiNews ${tag#v}" --notes "$notes"
+          elif [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+            echo "Release $tag is a draft: uploading all three files from this build and publishing it."
+            gh release upload "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
           fi
-          gh release create "$GITHUB_REF_NAME" dist/AiNews.zip dist/AiNews.zip.sha256 dist/ainews.rb \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "AiNews ${GITHUB_REF_NAME#v}" \
-            --notes "Install or update: curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh"
+          assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          missing=""
+          for name in AiNews.zip AiNews.zip.sha256 ainews.rb; do
+            grep -qx "$name" <<<"$assets" || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Release $tag is published without$missing. The three files must come from one build: run gh release edit $tag --draft=true --repo $GITHUB_REPOSITORY, then rerun this workflow, which uploads all three and publishes it again."
+            exit 1
+          fi
+          check=$(mktemp -d)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p AiNews.zip -p AiNews.zip.sha256 -D "$check"
+          if ! (cd "$check" && shasum -a 256 -c AiNews.zip.sha256); then
+            echo "::error::Release $tag has an AiNews.zip that does not match its AiNews.zip.sha256. Run gh release edit $tag --draft=true --repo $GITHUB_REPOSITORY, then rerun this workflow."
+            exit 1
+          fi
+          echo "Release $tag is published with AiNews.zip, AiNews.zip.sha256 and ainews.rb."

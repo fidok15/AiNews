@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or updates AiNews from the newest GitHub release:
 #
-#   curl -q -fsSL https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh | sh
+#   curl -q -fsSLo install.sh https://raw.githubusercontent.com/fidok15/AiNews/main/scripts/install.sh && sh install.sh
 #
 # Downloads AiNews.zip and AiNews.zip.sha256 from github.com/fidok15/AiNews over HTTPS,
 # checks the SHA-256 before running anything in the archive, then lets the downloaded
