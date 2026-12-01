@@ -638,13 +638,13 @@ same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.sho
 topic label), so a change in one shows in the other at once, plus the refresh settings
 that live only here (`AppModel.refreshSetting`): General (Launch at login and
 Check for app updates, bundle only; the version; the database path with Show in Finder),
-Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
+Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
+"Appearance" below), Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
 the three below and keeps their values; Background refresh, a `Picker`, with why 30 minutes
 is the shortest under it and, for a day or a week only, that busy feeds can miss news
 (`SettingsView.backgroundHelp`); Refresh when the popover opens, a toggle, and while on,
 When older than, a `Picker`),
-Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
-"Appearance" below), Sources (Papers, GitHub, Repository ranking, News, then each News section with its switch and its sources, each
+Sources (Papers, GitHub, Repository ranking, News, then each News section with its switch and its sources, each
 with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code

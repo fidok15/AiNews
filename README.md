@@ -4,7 +4,7 @@ AiNews is a macOS menu bar app that shows what matters in AI right now: the most
 papers, posts from the big AI companies and research labs, AI coverage from the tech press,
 analysis newsletters and the AI stories that do well on Hacker News and Lobsters, plus the
 repositories trending on GitHub, ranked by GitHub Trending or Trendshift. You pin what you want to keep; everything else clears
-itself after 30 days.
+itself: news and papers after 30 days, a repository when it leaves the ranking.
 
 <p>
   <img src="docs/screenshots/news-dark.png" width="400" alt="The AiNews popover in dark mode, showing the News tab">
@@ -20,6 +20,8 @@ itself after 30 days.
 
 These are the real popover and its Liquid Glass, on real data from a refresh, photographed
 by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from source).
+They were taken with an earlier version, so some details differ from the app today: for
+example, the language on a GitHub row is now a tinted chip instead of a coloured dot.
 
 ## What it shows
 
@@ -79,8 +81,8 @@ and its owner's account, nothing more.
 ### Update
 
 `ainews update` installs the newest release over the installed app and restarts it if it
-was running. It quits the running app before anything changes, and an app that does not quit
-is left as it was. The old version is removed only once the new one is running; when the new
+was running. While no release is published, it says there is no update. It quits the
+running app before anything changes, and an app that does not quit is left as it was. The old version is removed only once the new one is running; when the new
 version does not start, the old one is put back, and if even that fails the error says where
 the old version was kept. The installer only ever replaces an app that is AiNews: anything
 else named `AiNews.app` in the folder stops it before anything is copied. An app renamed from
@@ -97,7 +99,9 @@ ainews refresh                 fetch every source that is on now
 ainews list news [period]      the top AI stories
 ainews list papers [period] [label]
                                the 30 most upvoted papers, optionally on one label
-ainews list repos [period]     the 10, 20 or 30 repositories that gained the most stars
+ainews list repos [period]     the 10, 20 or 30 top trending repositories, in the ranking
+                               chosen in the app: GitHub trending (most stars gained) or
+                               Trendshift
 ainews list saved              everything you pinned, by kind
 ainews save <id>               pin an item (ids are in the lists)
 ainews unsave <id>             unpin an item
@@ -107,8 +111,16 @@ ainews version                 print the version
 ainews help                    print the help
 ```
 
-A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists the labels.
-`ainews refresh` skips the sources turned off in the app.
+A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists the labels and
+the database file. Each list entry starts with the item's id, its date and its source, then
+the title, a paper's topics, the link and any Hacker News or Lobsters discussion.
+
+`ainews refresh` fetches only the sources turned on in the app, and of GitHub trending and
+Trendshift only the ranking chosen there. While it runs it names each source as it finishes
+(on stderr); at the end it prints one line per source with its result, the sources that are
+off and how many old items were removed. When the app or another `ainews` is already
+refreshing, it says so and exits with status 75. `AINEWS_DB=/path/file.sqlite ainews ...`
+uses another database file.
 
 ## In the app
 
@@ -120,21 +132,25 @@ A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists th
   instead; the other keys still work.
 - The gear menu turns sources on and off: News as a whole, each of its groups (Companies,
   Labs, Media, Analysis, Community) and each source, then Papers and GitHub, which have one
-  source each. Every entry says whether it is on and how the last refresh went. A source
-  that is off gets no requests and its items leave the lists; what you pinned stays. The
-  gear menu also has Launch at login (only for the installed app), Refresh, Settings and
-  Quit AiNews.
+  source each, and Repository ranking (GitHub Trending or Trendshift). Every entry says
+  whether it is on and how the last refresh went. A source that is off gets no requests and
+  its items leave the lists; what you pinned stays. The gear menu also has Launch at login
+  (only for the installed app), Refresh, Settings and Quit AiNews.
 - A right click on the menu bar icon shows the version, Refresh news, papers and
-  repositories (the data, without opening the window; it says when it last updated, and
-  says so when a refresh is already running or when no source answered), Check for app
-  updates (the app itself, only for the installed app), Settings (Command-comma) and Quit
-  AiNews.
-- Settings is a window with the same switches as the gear menu and the topic menu, Launch at
-  login, the version, Check for app updates and where the database is, with a button that
-  shows it in Finder. It also sets how often the app refreshes by itself and whether opening
-  the popover refreshes, or that it refreshes only when you click Refresh; `ainews refresh` always refreshes. Appearance sets the theme (System, Light or Dark),
-  the popover background (Regular Liquid Glass, or Solid, which Reduce Transparency always
-  forces) and the accent colour of the selected period, pinned pins and the keyboard outline. A change there shows in the popover at once, and the other way round.
+  repositories (the data, without opening the window; it says when it last updated or that
+  it waits for another refresh to finish, and shows an alert when a refresh fails), Check
+  for app updates (the app itself, only for the installed app), Settings (Command-comma)
+  and Quit AiNews.
+- Settings is a window in five parts. General: Launch at login and Check for app updates
+  (both only for the installed app), the version, and where the database is, with Show in
+  Finder. Appearance: the theme (System, Light or Dark), the popover background (Regular
+  Liquid Glass, or Solid, which Reduce Transparency always forces) and the accent colour of
+  the selected period, pinned pins and the keyboard outline. Refresh: automatically or only
+  when you click Refresh, how often in the background, and whether opening the popover
+  refreshes when the data is older than a chosen age (see Privacy); `ainews refresh` always
+  refreshes. Sources: the same switches as the gear menu, with Repository ranking. Paper
+  topics: the same labels as the topic menu. A change there shows in the popover at once,
+  and the other way round.
 - The dot next to the name is green when every source answered the last refresh, orange
   when some did not, and grey before the first one. The footer says when the last refresh
   was and how many sources failed; the count opens the list of them.
@@ -164,8 +180,17 @@ repositories stay. Each source can be turned off in the gear menu.
 
 ## Privacy
 
-- AiNews only talks to the sources above, and to github.com when you run the installer or
-  `ainews update`. There is no account, no analytics and no server of its own.
+- AiNews only talks to the sources above: huggingface.co, export.arxiv.org, openai.com,
+  deepmind.google, blog.google, mistral.ai, blogs.nvidia.com, research.google,
+  www.microsoft.com, machinelearning.apple.com, www.theverge.com, techcrunch.com,
+  arstechnica.com, www.technologyreview.com, the-decoder.com, simonwillison.net,
+  www.latent.space, importai.substack.com, lobste.rs, hn.algolia.com, www.anthropic.com,
+  ai.meta.com, and github.com or trendshift.io for the repository ranking. The app follows
+  a redirect only to the same site, and a source you turn off gets no requests. The install
+  command fetches the script from raw.githubusercontent.com; the installer and
+  `ainews update` download the release from github.com, which redirects to GitHub's download
+  servers. Links you click open in your browser. There is no account, no analytics and no
+  server of its own.
 - Requests carry a generic browser `User-Agent` and nothing about you: no name, email,
   identifier or the list of things you pinned.
 - It refreshes at most once an hour, and when you open it after 15 minutes or more. Settings
