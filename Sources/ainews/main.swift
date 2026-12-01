@@ -53,7 +53,9 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
     let clusterSizes = Dictionary(clustered.map { ($0, 1) }, uniquingKeysWith: +)
     let day = Date.ISO8601FormatStyle().year().month().day()
     for item in items {
-        let score = item.score.map { " \($0)\(item.kind == .repo ? "★" : "▲")" } ?? ""
+        // A news row's score is Hacker News's points, also on a row another source owns:
+        // its discussion line carries them, under its name.
+        let score = item.kind == .news ? "" : item.score.map { " \($0)\(item.kind == .repo ? "★" : "▲")" } ?? ""
         // Repos lists: stars gained in the listed period, next to the total.
         let gained = period.flatMap { item.extra["stars_\($0.rawValue)"] }.map { " +\($0)★ \(period!.rawValue)" } ?? ""
         let saved = item.saved ? " [saved]" : ""
@@ -64,14 +66,7 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
         print("    \(printable(item.title))")
         if !item.topics.isEmpty { print("    \(item.topics.map(\.name).joined(separator: " · "))") }
         print("    \(printable(item.url))")
-        // Every discussion the app shows, also on a company post a community links to.
-        // Lobsters' feed has no points or comment counts.
-        if let discussion = item.extra["hn_url"], discussion != item.url {
-            print("    Hacker News \(printable(item.extra["hn_points"] ?? "?"))▲ \(printable(item.extra["hn_comments"] ?? "?")) comments: \(printable(discussion))")
-        }
-        if let discussion = item.extra["lobsters_url"], discussion != item.url {
-            print("    Lobsters: \(printable(discussion))")
-        }
+        discussionLines(item, off: off).forEach { print($0) }
     }
 }
 

@@ -246,3 +246,20 @@ private func steps(
     #expect(process.terminationStatus == 3)
     #expect(!FileManager.default.fileExists(atPath: trace.path))
 }
+
+/// `ainews list news`: each community's discussion under its own name with its own numbers,
+/// also on a row another community owns, and none for a community that is off.
+@Test func discussionLinesNameTheirOwnCommunity() {
+    let extra = ["hn_url": "https://news.ycombinator.com/item?id=2", "hn_points": "247", "hn_comments": "246",
+                 "lobsters_url": "https://lobste.rs/s/xyz"]
+    for source in ["lobsters", "hackernews"] {
+        let item = Item(id: "x", kind: .news, source: source, title: "t", url: "https://example.com/a",
+                        publishedAt: .now, score: 247, extra: extra)
+        #expect(discussionLines(item, off: []) == [
+            "    Hacker News 247▲ 246 comments: https://news.ycombinator.com/item?id=2",
+            "    Lobsters: https://lobste.rs/s/xyz",
+        ])
+        #expect(discussionLines(item, off: ["hackernews"]) == ["    Lobsters: https://lobste.rs/s/xyz"])
+        #expect(discussionLines(item, off: ["lobsters"]).count == 1)
+    }
+}
