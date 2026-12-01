@@ -35,7 +35,7 @@ example, the language on a GitHub row is now a tinted chip instead of a coloured
   shows only that label. The upvotes open the paper on Hugging Face, the GitHub stars its
   code.
 - **GitHub**: the repositories on GitHub's trending pages that gained the most stars in
-  the period, the top 10 daily, 20 weekly and 30 monthly, with their language and total
+  the period, at most 10 daily, 20 weekly and 30 monthly, with their language and total
   stars. All of GitHub, not only AI. GitHub's trending page lists only 15 to 25
   repositories per period, so weekly and monthly can show fewer. With Repository ranking
   set to Trendshift, the tab shows Trendshift's daily, weekly and monthly lists in its own
@@ -99,9 +99,9 @@ ainews refresh                 fetch every source that is on now
 ainews list news [period]      the top AI stories
 ainews list papers [period] [label]
                                the 30 most upvoted papers, optionally on one label
-ainews list repos [period]     the 10, 20 or 30 top trending repositories, in the ranking
-                               chosen in the app: GitHub trending (most stars gained) or
-                               Trendshift
+ainews list repos [period]     at most 10, 20 or 30 trending repositories, in the ranking
+                               set in the app: GitHub trending (by stars gained) or
+                               Trendshift (in its own rank order)
 ainews list saved              everything you pinned, by kind
 ainews save <id>               pin an item (ids are in the lists)
 ainews unsave <id>             unpin an item

@@ -96,3 +96,24 @@ private func news(_ url: String) -> Item {
     #expect(stored.map(\.url) == [paper.url])
     #expect(stored.first?.extra == ["hf_url": "https://huggingface.co/papers/2611.00001", "arxiv_id": "2611.00001"])
 }
+
+/// Counts from a source are remote numbers: one that is negative, absurd or not a whole
+/// number is dropped, not stored, so nothing downstream formats or adds an extreme value.
+@Test func countsOutOfRangeAreDropped() {
+    let url = "https://github.com/o/r"
+    var repo = Item(id: Item.makeID(canonicalKey: url), kind: .repo, source: "trendshift", title: "o/r", url: url,
+                    publishedAt: Date(), score: Int.max, fetchedAt: Date())
+    repo.extra = ["stars_total": "\(Int.max)", "forks": "-3", "stars_daily": "12", "rank_daily": "1",
+                  "stars_weekly": "1e9", "language": "Go"]
+    var story = news("https://example.com/a")
+    story.score = -5
+    story.extra = ["hn_points": "-1", "hn_comments": "40", "hn_url": "https://news.ycombinator.com/item?id=1"]
+    let stored = Canonical.items([repo, story])
+    #expect(stored[0].score == nil)
+    #expect(stored[0].extra == ["stars_daily": "12", "rank_daily": "1", "language": "Go"])
+    #expect(stored[1].score == nil)
+    #expect(stored[1].extra == ["hn_comments": "40", "hn_url": "https://news.ycombinator.com/item?id=1"])
+    var fine = repo
+    fine.score = 250_000
+    #expect(Canonical.items([fine])[0].score == 250_000)
+}

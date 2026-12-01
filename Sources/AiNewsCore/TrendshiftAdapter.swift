@@ -80,8 +80,10 @@ public struct TrendshiftAdapter: SourceAdapter {
     }
 
     /// The repositories of one page, in Trendshift's rank order. Empty when the payload is
-    /// missing or unreadable, so a changed site ends as an error of the fetch. A row whose
-    /// name is not `owner/name` is skipped: the name becomes a GitHub url.
+    /// missing or unreadable, so a changed site ends as an error of the fetch, and empty too
+    /// when the rows are not one clean ranking: a name that is not `owner/name`
+    /// (`GitHubTrendingAdapter.isRepoName`; the name becomes a GitHub url), a rank under 1,
+    /// or a repository or a rank twice. A partial page never replaces a whole snapshot.
     static func repos(html: String) -> [Repo] {
         // The payload is JavaScript string literals in JSON's escaping; joined, they are the stream.
         let stream = ScrapedHTML.matches(#"self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)"#, in: html)
@@ -91,8 +93,10 @@ public struct TrendshiftAdapter: SourceAdapter {
               let array = jsonArray(in: stream[stream.index(before: start)...]),
               let rows = try? JSONDecoder().decode([Repo].self, from: Data(array.utf8))
         else { return [] }
-        return rows.compactMap { row in
-            guard row.name.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil else { return nil }
+        guard rows.allSatisfy({ GitHubTrendingAdapter.isRepoName($0.name) && $0.rank > 0 }),
+              Set(rows.map(\.name)).count == rows.count, Set(rows.map(\.rank)).count == rows.count
+        else { return [] }
+        return rows.map { row in
             var row = row
             row.description = row.description.map(ScrapedHTML.clean).flatMap { $0.isEmpty ? nil : $0 }
             row.language = row.language.flatMap { $0.isEmpty ? nil : $0 }

@@ -135,11 +135,19 @@ public actor Store {
 
     /// Stores one source's fetch: its items and its `source_state` row in one transaction,
     /// so validators are never stored without the items they describe, or the other way round.
-    public func commit(_ items: [Item], state: SourceState) throws {
+    /// Stores nothing and returns false when the source is inactive (`inactiveSources`): the
+    /// check is in the same write transaction, so a source turned off or a ranking switched
+    /// away from cannot land between the check and the write.
+    @discardableResult
+    public func commit(_ items: [Item], state: SourceState) throws -> Bool {
+        var stored = false
         try transaction {
+            guard try !inactive().contains(state.source) else { return }
             try upsertRows(items)
             try setSourceState(state)
+            stored = true
         }
+        return stored
     }
 
     private func upsertRows(_ items: [Item]) throws {
@@ -234,7 +242,8 @@ public actor Store {
 
     /// `fetched_at` of the newest trending snapshot. One fetch stamps every repository it
     /// returns with the same time, and a 304 writes nothing, so the newest rows are exactly
-    /// what the pages showed when they last changed.
+    /// what the pages showed when they last changed. They are the only complete snapshot:
+    /// cleanup removes the unsaved rows of every older one, whichever ranking stored it.
     private static let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo')"
 
     /// Repos view: the repositories on the chosen ranking's page of the period
@@ -242,21 +251,22 @@ public actor Store {
     /// re-ranked by stars gained in the period; Trendshift keeps its own order
     /// (`rank_<period>`), then the same tie-break.
     ///
-    /// Only the chosen source's current snapshot counts (its rows with its newest
-    /// `fetched_at`), so a repository that left the page (kept because it is saved) or left
-    /// only this period's page (no `stars_<period>` or `rank_<period>` key any more) is not
-    /// listed, and neither is the other source's last snapshot. A snapshot the pages last
+    /// Only the current snapshot counts (the rows with the newest `fetched_at` of any
+    /// repository), and only when the chosen source stored it, so a repository that left the
+    /// page (kept because it is saved) or left only this period's page (no `stars_<period>`
+    /// or `rank_<period>` key any more) is not listed, and neither is the other source's
+    /// snapshot, nor a saved row of the chosen source left over from a snapshot that the
+    /// other one replaced. A snapshot the pages last
     /// confirmed (a fetch that answered, 304 included) before the 30 day window is not
     /// shown at all.
     public func repos(period: Period, now: Date = Date()) throws -> [Item] {
         let source = try repoRanking().source
         let gained = "CAST(json_extract(extra, '$.stars_\(period.rawValue)') AS INTEGER)"
         let rank = "CAST(json_extract(extra, '$.rank_\(period.rawValue)') AS INTEGER)"
-        let snapshot = "(SELECT MAX(fetched_at) FROM items WHERE kind = 'repo' AND source = ?1)"
         let confirmed = "(SELECT last_fetch FROM source_state WHERE source = ?1)"
         return try items(
             """
-            WHERE kind = 'repo' AND source = ?1 AND fetched_at = \(snapshot)
+            WHERE kind = 'repo' AND source = ?1 AND fetched_at = \(Self.snapshot)
                 AND MAX(fetched_at, COALESCE(\(confirmed), 0)) >= ?2
                 AND COALESCE(\(rank), \(gained)) IS NOT NULL AND \(Self.enabled)
             ORDER BY COALESCE(\(rank), 0), \(gained) DESC, score DESC LIMIT ?3
@@ -472,10 +482,16 @@ public actor Store {
         )
     }
 
-    public func setRefreshSettings(_ settings: RefreshSettings) throws {
+    /// Stores the settings; with `old`, only the keys whose value differs from it, so a
+    /// change made from the same settings in the meantime is not written back over.
+    public func setRefreshSettings(_ settings: RefreshSettings, from old: RefreshSettings? = nil) throws {
+        func rows(_ settings: RefreshSettings) -> [(String, Int)] {
+            [("background_refresh", Int(settings.background)), ("open_refresh", settings.onOpen ? 1 : 0),
+             ("open_refresh_age", Int(settings.openAge)), ("manual_refresh", settings.manual ? 1 : 0)]
+        }
+        let before = old.map { Dictionary(uniqueKeysWithValues: rows($0)) } ?? [:]
         try transaction {
-            for (key, value) in [("background_refresh", Int(settings.background)), ("open_refresh", settings.onOpen ? 1 : 0),
-                                 ("open_refresh_age", Int(settings.openAge)), ("manual_refresh", settings.manual ? 1 : 0)] {
+            for (key, value) in rows(settings) where before[key] != value {
                 try run("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])
             }
         }
@@ -511,9 +527,31 @@ public actor Store {
     }
 
     /// What a refresh does not request: the sources that are off and the repository ranking
-    /// that is not chosen.
+    /// that is not chosen. Both reads are one read transaction, so it is a combination that
+    /// was stored, never half of a ranking switch.
     public func inactiveSources() throws -> Set<String> {
+        try run("BEGIN")
+        defer { try? run("COMMIT") }
+        return try inactive()
+    }
+
+    private func inactive() throws -> Set<String> {
         try disabledSources().union([repoRanking().other.source])
+    }
+
+    /// The source's state as a fetch should start from. A repository ranking's validators
+    /// describe its snapshot: once the other ranking's snapshot replaced it, they are left
+    /// out, so the pages are fetched in full instead of answering 304 for rows that are gone.
+    public func fetchState(for source: String) throws -> SourceState? {
+        var state = try sourceState(for: source)
+        let current = try run("SELECT source FROM items WHERE kind = 'repo' AND fetched_at = \(Self.snapshot) LIMIT 1", []) {
+            Self.text($0, 0)
+        }
+        if RepoRanking.allCases.contains(where: { $0.source == source }), current.first ?? nil != source {
+            state?.etag = nil
+            state?.lastModified = nil
+        }
+        return state
     }
 
     public func setAppearance(_ appearance: Appearance) throws {

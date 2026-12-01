@@ -166,7 +166,13 @@ fetched once, and the Anthropic adapter which articles it has already opened.
 `state.owed` / `FetchResult.owed` are the requests that failed and are tried
 again on later fetches: Hugging Face days, Anthropic article URLs (stored in
 `source_state.owed`, separated by spaces). A source's items and its
-`source_state` row are written in one transaction (`Store.commit`).
+`source_state` row are written in one transaction (`Store.commit`), which first checks
+that the source is still active (`inactiveSources`) and otherwise writes nothing and
+returns false, so a source turned off, or a ranking switched away from, cannot land
+between the check and the write. The refresh reads the state through
+`Store.fetchState`: a repository ranking's validators are left out unless the current
+snapshot (the repository rows with the newest `fetched_at`) is that ranking's, so pages
+whose snapshot the other ranking replaced are fetched in full, not answered with `304`.
 GitHub trending has three pages but one `etag` field: it stores the three
 ETags joined with a space, in daily, weekly, monthly order.
 
@@ -221,7 +227,9 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
   the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
 - `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
-  `Store.setRefreshSettings`, `RefreshSettings` in `Constants.swift`), one integer row per
+  `Store.setRefreshSettings`, which given the settings it started from writes only the keys
+  that changed, so two quick changes never undo each other; `RefreshSettings` in
+  `Constants.swift`), one integer row per
   key: `background_refresh` (seconds, 0 is off), `open_refresh` (0 or 1),
   `open_refresh_age` (seconds), `manual_refresh` (0 or 1: only when the user clicks
   Refresh; `RefreshSettings.manual`, read through `backgroundInterval` and `openRefreshAge`,
@@ -240,7 +248,8 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   in `Constants.swift`): `repo_ranking` (0 GitHub trending, 1 Trendshift), missing or
   unknown reads as GitHub trending. Unlike the refresh settings, the CLI follows it:
   `ainews refresh` requests only the chosen source and `ainews list repos` lists its
-  snapshot. The source that is not chosen is in `Store.inactiveSources()` with the ones
+  snapshot. The source that is not chosen is in `Store.inactiveSources()` (one read
+  transaction, so never half of a switch) with the ones
   that are off, so the refresh never requests it (every check that `Refresh.run` makes
   for a source that is off reads this set, a switch during a refresh included). Choosing
   one hands it the other's on or off (`setRepoRanking`), so the GitHub category keeps its
@@ -306,12 +315,17 @@ the current snapshot instead of 30 days:
 - Two rankings feed it, GitHub trending and Trendshift, one at a time (the
   `repo_ranking` setting). A snapshot is one source's: the upsert gives a repository
   row the `source` of the fetch that stores it (a repository both list moves to the new
-  one), and `Store.repos` reads only the chosen source's rows with that source's newest
-  `fetched_at`, confirmed by that source's `source_state`. Cleanup is unchanged: after a
+  one), and `Store.repos` reads the rows with the newest `fetched_at` of any repository
+  (the only complete snapshot: cleanup removed the unsaved rows of every older one),
+  only when the chosen source stored them, confirmed by that source's `source_state`. So
+  a saved row of the chosen source left over from a snapshot the other ranking replaced
+  is never listed as trending. Cleanup is unchanged: after a
   switch, the first refresh stores the new source's snapshot with the newest
   `fetched_at`, so every unsaved row of the old one goes and saved ones stay. Until that
   refresh succeeds the tab is empty rather than showing the other ranking's list under
   this one's name; a later failure of the chosen source leaves its last snapshot listed.
+  A response of the ranking no longer chosen is not stored (`Store.commit`), so it
+  cannot displace the chosen one's snapshot.
 
 Views. Papers, News and Repos are each split by `Period` (daily, weekly,
 monthly); an item can be in more than one period. Papers and News go by
@@ -380,8 +394,8 @@ The 30 day window, the list sizes (`paperListLimit` 30, `newsListLimit` 20,
 | Import AI | RSS `importai.substack.com/feed` | Analysis; Substack; weekly; `ETag` only |
 | Lobsters | RSS `lobste.rs/t/ai.rss` | Community; the `ai` tag, 25 stories, about 5 weeks; `<link>` is the article and `<comments>` the discussion; no score, so no threshold |
 | Anthropic | `anthropic.com/sitemap.xml`, `/news/` URLs with `lastmod` | no RSS, no `ETag` or `Last-Modified`; title and date from the article meta tags (`og:title`, `article:published_time`), date at day precision; `last_fetch` decides which articles are reopened |
-| GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error |
-| Trendshift | HTML `trendshift.io/`, `/weekly`, `/monthly` | the other repository ranking, requested only when chosen; Next.js: the list is JSON in the RSC payload (`self.__next_f.push` strings, `"initialData":[...]`), read instead of the markup; 25 rows a page, no paging (`?page=2` is the same list); weekly is the calendar week so far (from Monday), monthly the calendar month so far (`/weekly/2026/48`, `/monthly/2026/11` are past ones), so early in a month monthly is a day or two deep; a row has rank, `full_name`, language (can be null), description (can be empty), total stars, forks and stars gained in the period (and a score, likes, bookmarks, mentions, not used); the markup shows only stars gained and, unlabelled, likes and bookmarks; no `ETag` or `Last-Modified`; robots.txt allows the pages and disallows `/api/` (checked 2026-12-01), the terms forbid no reading but call the rankings Trendshift's; zero repositories on a page is an error |
+| GitHub trending | HTML `github.com/trending?since=daily`, `weekly`, `monthly` | no API; each repository is an `<article class="Box-row">`; description and language can be missing; sends a weak `ETag` per page and answers `304`; zero repositories on a page is an error, and so is a page with a row that cannot be read, a repository twice or a name with a dot segment (`isRepoName`), so a partial page never replaces a snapshot |
+| Trendshift | HTML `trendshift.io/`, `/weekly`, `/monthly` | the other repository ranking, requested only when chosen; Next.js: the list is JSON in the RSC payload (`self.__next_f.push` strings, `"initialData":[...]`), read instead of the markup; 25 rows a page, no paging (`?page=2` is the same list); weekly is the calendar week so far (from Monday), monthly the calendar month so far (`/weekly/2026/48`, `/monthly/2026/11` are past ones), so early in a month monthly is a day or two deep; a row has rank, `full_name`, language (can be null), description (can be empty), total stars, forks and stars gained in the period (and a score, likes, bookmarks, mentions, not used); the markup shows only stars gained and, unlabelled, likes and bookmarks; no `ETag` or `Last-Modified`; robots.txt allows the pages and disallows `/api/` (checked 2026-12-01), the terms forbid no reading but call the rankings Trendshift's; zero repositories on a page is an error, and so is a page with a repository or a rank twice, a rank under 1 or a name that is not `owner/name` without dot segments |
 | Hacker News | JSON `hn.algolia.com/api/v1/search_by_date` | official Algolia API; stories of all of tech, so the search is the AI filter: one OR query (`optionalWords`) over the terms in `HackerNewsAdapter.terms`, title only, whole words (`queryType=prefixNone`), no typo tolerance, `points>=200`; the adapter repeats the title check; about 160 stories per 30 days, roughly 40% of them opinion and Show HN rather than news; no validators |
 | Meta AI | HTML `ai.meta.com/blog/`, links `ai.meta.com/blog/<slug>/` | no RSS, no sitemap, no `ETag` or `Last-Modified`; most fragile source; the listing shows only 10 posts, dates at day precision, newest dated 2026-07-27 when checked on 2026-11-27 |
 | arXiv categories | Atom `export.arxiv.org/api/query?id_list=...&max_results=N` | not a source of items: categories for stored papers, once per paper (`ArxivCategories`); 200 ids per request, 3 s between requests and one at a time (arXiv's API terms: one request every three seconds, a single connection); 5 requests on the first run, afterwards 1 on a refresh that brought new papers and 0 otherwise; an id arXiv has no entry for is stored as empty and not asked again; a failure is reported in `RefreshSummary.categoriesError`, never fails the refresh, and is retried on the next one |
@@ -427,7 +441,9 @@ News and Lobsters stand in for all three as the community sources.
   is already running and exits 75 (`EX_TEMPFAIL`); the app stays in its running
   state until `Refresh.isRunning` is false, then reloads, and asks nothing itself.
   A source turned on during a refresh is fetched by that refresh's follow-up pass,
-  not by a second refresh.
+  not by a second refresh. In the app, one turned on (or a ranking chosen) after that
+  pass, while the turning symbol stays up, or a ranking chosen again after its fetch, is
+  fetched before the refresh ends, alone (`AppModel.pending`).
 - Refresh at most hourly in the background, and on open if the last fetch is
   older than 15 minutes. These are the defaults (`Constants.backgroundRefreshInterval`,
   `Constants.openRefreshMinimumAge`); Settings offers every 30 minutes, 1, 3 or 6 hours,
@@ -514,6 +530,10 @@ labelled set.
   The app opens links only through `AppModel.openWeb`, which checks the same
   rule (`Canonical.isWebURL`) again. Remote text is never parsed as markdown, and the CLI
   prints it through `printable`, which drops control characters and bidi overrides.
+  Counts are remote numbers: `Canonical.items` drops a `score` or a count in `extra`
+  (`Canonical.countKeys`: stars, forks, ranks, points, comments) that is negative, over
+  `Constants.maxCount` or not a whole number, and `Fmt.compact` rounds by quotient and
+  remainder, so no stored count can trap.
 - Keep it small: no abstraction with one implementation beyond the two
   protocols above, no config for values that never change.
 - Parsers get a test with a real captured fixture under
@@ -720,8 +740,10 @@ and Increase Contrast change that glass in the system, not in this code.
    off gets no requests. A source that answered the last refresh with nothing in the
    window (`windowCount == 0`, `AppModel.empty`) reads "no posts in the last 30 days",
    neither fetched nor failed. Turning sources on refreshes once, however many;
-   turned on while a refresh runs, one more refresh follows when it ends, because the
-   running one was asked without them. Turning them off only reloads the lists. A source that is off does not
+   turned on while a refresh runs, that refresh fetches them before it ends (its
+   follow-up pass, or `AppModel.pending` once that has passed). A ranking change reloads
+   the lists and the source lines at once, so the GitHub tab is empty, not the old
+   ranking's list, until the new one is stored. Turning them off only reloads the lists. A source that is off does not
    count as failed in the dot, the footer or the refresh-due check; with
    every source off the status says "All sources off". A tab whose sources
    are all off stays, says so in its empty state and offers a button that
@@ -860,7 +882,8 @@ filter and the empty state's button (system controls) come and go with no fade
 (`.animation(nil) { $0.opacity(...) }`), so the tab change's animation does not fade them.
 What may fade or move: rows, section headers, chips, text and symbols. A view that holds
 glass, or a bar, carries `HoldsGlass(name:)`; `glassIsNeverPartOfTheEntrance` fails when
-one of them sits inside `Entrance`. Its opacity and transitions are not checked by a test.
+one of them sits inside `Entrance`, and when a mark its case lays out (the empty state's
+Turn on button among them) was not seen. Its opacity and transitions are not checked by a test.
 
 Files: `Theme.swift` (chip colours, tints, type roles in `Face`, `Motion`,
 `Layout`, `concentric`), `Languages.swift` (GitHub's language colours), `Views.swift` (everything drawn), `Model.swift`

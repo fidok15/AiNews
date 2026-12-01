@@ -97,6 +97,21 @@ private final class Clock: @unchecked Sendable {
         #expect(repos[2].language == "C#")
     }
 
+    /// A page is one clean ranking or none: a repository twice, a row that cannot be read,
+    /// or a name with a dot segment rejects the page, so a partial snapshot never replaces a
+    /// complete one.
+    @Test func aMalformedPageIsRejectedWhole() throws {
+        func row(_ name: String, gained: String = "5 stars today") -> String {
+            #"<article class="Box-row"><h2><a href="/\#(name)">x</a></h2>\#(gained)</article>"#
+        }
+        #expect(GitHubTrendingAdapter.repos(html: row("a/b") + row("c/d")).map(\.name) == ["a/b", "c/d"])
+        #expect(GitHubTrendingAdapter.repos(html: row("a/b") + row("a/b")).isEmpty)
+        #expect(GitHubTrendingAdapter.repos(html: row("a/b") + row("c/d", gained: "")).isEmpty)
+        for name in ["../b", "a/..", "./b", "a/.", "a/b%20c"] {
+            #expect(GitHubTrendingAdapter.repos(html: row("x/y") + row(name)).isEmpty, "\(name)")
+        }
+    }
+
     // MARK: Fetch
 
     @Test func fetchMergesTheThreePagesIntoOneItemPerRepository() async throws {

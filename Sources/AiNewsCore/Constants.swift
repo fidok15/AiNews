@@ -8,6 +8,10 @@ public enum Constants {
     /// Items older than this are outside the window: adapters drop them, cleanup deletes them.
     /// Must cover the longest period.
     public static let windowDays = 30
+    /// The largest count (stars, points, comments, upvotes, forks, rank) a source may give;
+    /// a larger or negative one is dropped (`Canonical.items`). The most starred repository
+    /// has under a million.
+    public static let maxCount = 1_000_000_000
     /// Each Papers list (daily, weekly, monthly) shows at most this many papers.
     public static let paperListLimit = 30
     /// Each News list shows at most this many stories. A story is a cluster with its

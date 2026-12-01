@@ -175,16 +175,24 @@ final class AppModel: ObservableObject {
     /// How the background loop waits; the tests record the interval instead of waiting.
     var pause: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
-    /// Stores the settings and reschedules the background loop at once.
+    /// Stores what changed from the settings shown and reschedules the background loop at
+    /// once. Only the changed keys are written and taken over, so two changes whose writes
+    /// overlap (both started from the same settings) both land instead of one undoing the other.
     func setRefreshSettings(_ settings: RefreshSettings) async {
         guard let store else { return }
+        let old = refreshSettings
         do {
-            try await store.setRefreshSettings(settings)
+            try await store.setRefreshSettings(settings, from: old)
         } catch {
             errorText = "Could not save the refresh settings (\(error)). Try again."
             return
         }
-        refreshSettings = settings
+        var merged = refreshSettings
+        if settings.background != old.background { merged.background = settings.background }
+        if settings.onOpen != old.onOpen { merged.onOpen = settings.onOpen }
+        if settings.openAge != old.openAge { merged.openAge = settings.openAge }
+        if settings.manual != old.manual { merged.manual = settings.manual }
+        refreshSettings = merged
         scheduleBackground()
     }
 
@@ -377,8 +385,15 @@ final class AppModel: ObservableObject {
             await reload()
             return
         }
-        // A refresh that is running fetches them in its follow-up pass (`Refresh.run`).
-        if enabled, !refreshing { await refresh() } else { await reload() }
+        guard enabled else { return await reload() }
+        if refreshing {
+            // The running refresh fetches them, in its follow-up pass (`Refresh.run`) or, when
+            // that has passed, before it ends (`pending`).
+            pending.formUnion(ids)
+            await reload()
+        } else {
+            await refresh()
+        }
     }
 
     /// The sources of one section of the gear menu.
@@ -410,9 +425,11 @@ final class AppModel: ObservableObject {
     }
 
     /// Chooses the ranking and fetches it once, like turning a source on: the new source's
-    /// snapshot replaces the old one's unsaved rows (`Store.cleanup`). A refresh that is
-    /// running fetches it in its follow-up pass (`Refresh.run`). With GitHub off nothing is
-    /// fetched: the new source is off too.
+    /// snapshot replaces the old one's unsaved rows (`Store.cleanup`). The lists and the
+    /// source lines follow at once: the GitHub tab is empty until the new ranking's snapshot
+    /// is stored, never the old one's under the new name. A refresh that is running fetches
+    /// it before it ends (`pending`), whenever in it the change lands. With GitHub off
+    /// nothing is fetched: the new source is off too.
     func setRepoRanking(_ ranking: RepoRanking) async {
         guard let store, ranking != repoRanking else { return }
         repoRanking = ranking
@@ -424,7 +441,10 @@ final class AppModel: ObservableObject {
             return
         }
         let on = (try? await store.inactiveSources().contains(ranking.source)) == false
-        if on, !refreshing { await refresh() } else { await reload() }
+        pending.remove(ranking.other.source)
+        await reload()
+        guard on else { return }
+        if refreshing { pending.insert(ranking.source) } else { await refresh() }
     }
 
     // MARK: Launch at login
@@ -533,7 +553,7 @@ final class AppModel: ObservableObject {
         developed = false
         opens += 1
         let open = opens
-        Task { @MainActor in
+        entrance = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(30))
             // Closed in the meantime, or opened again: that open plays its own entrance.
             guard isOpen, open == opens else { return }
@@ -547,6 +567,8 @@ final class AppModel: ObservableObject {
 
     /// Counts opens, so a delayed entrance belongs to one open of the popover.
     private var opens = 0
+    /// The delayed start of the last open's entrance; the tests wait for it instead of a clock.
+    private(set) var entrance: Task<Void, Never>?
 
     func closed() {
         guard frozenTime == nil else { return }
@@ -556,25 +578,44 @@ final class AppModel: ObservableObject {
 
     // MARK: Refresh
 
+    /// Sources turned on, or a ranking chosen, while a refresh runs. The core refresh's
+    /// follow-up pass fetches what is turned on during it, but not what is turned on after it
+    /// returned (while the turning symbol stays on screen), nor a ranking chosen again after
+    /// it was fetched and switched away from. So the refresh ends only when none is left: it
+    /// asks the ones it did not fetch after they were turned on.
+    private var pending: Set<String> = []
+
     func refresh() async {
         guard !refreshing else { return }
         refreshing = true
         let started = Date()
-        do {
-            try await runRefresh()
-        } catch is RefreshBusy {
-            // The CLI is refreshing the same database: not an error. Stay in the running
-            // state until it ends, then show what it stored.
-            waitingForOtherRefresh = true
-            if let store { while Refresh.isRunning(store.path) { try? await Task.sleep(for: .seconds(1)) } }
-            waitingForOtherRefresh = false
-        } catch {
-            errorText = "Refresh did not finish (\(error)). Check the connection and try Refresh again."
+        var only: Set<String>?
+        while true {
+            let offAtStart = (try? await store?.inactiveSources()) ?? []
+            do {
+                let fetched = try await runRefresh(only: only)
+                // Off when this pass started and fetched by it: fetched after they were turned on.
+                pending.subtract(fetched.intersection(offAtStart))
+            } catch is RefreshBusy {
+                // The CLI is refreshing the same database: not an error. Stay in the running
+                // state until it ends, then show what it stored.
+                waitingForOtherRefresh = true
+                if let store { while Refresh.isRunning(store.path) { try? await Task.sleep(for: .seconds(1)) } }
+                waitingForOtherRefresh = false
+                // That refresh was not asked for them.
+                if let only { pending.formUnion(only) }
+            } catch {
+                errorText = "Refresh did not finish (\(error)). Check the connection and try Refresh again."
+            }
+            // Keep the turning symbol on screen long enough to read as one refresh.
+            let remaining = 1.1 - Date().timeIntervalSince(started)
+            if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+            await reload()
+            // Nothing awaits between this check and the end, so no change can slip past it.
+            guard !pending.isEmpty else { break }
+            only = pending
+            pending = []
         }
-        // Keep the turning symbol on screen long enough to read as one refresh.
-        let remaining = 1.1 - Date().timeIntervalSince(started)
-        if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
-        await reload()
         refreshing = false
     }
 
@@ -582,22 +623,35 @@ final class AppModel: ObservableObject {
     /// off the main actor. A source that fails does not fail the refresh; the footer counts
     /// the failures and the status list names them. In demo mode nothing is fetched: the seeded data is nudged instead, so the
     /// refresh animation has something to show.
-    private func runRefresh() async throws {
-        guard let store else { return }
+    /// `only` limits it to those sources (`pending`); their outcomes replace theirs alone.
+    /// Returns the sources it fetched.
+    private func runRefresh(only: Set<String>? = nil) async throws -> Set<String> {
+        guard let store else { return [] }
         if demo {
             try await DemoData.simulateRefresh(store, now: Date())
-            return demoFetched = Date()
+            demoFetched = Date()
+            return Set(Adapters.all.map(\.source))
         }
         lastAttempt = Date()
-        let summary = try await Refresh.run(store: store, http: http, adapters: Adapters.all)
-        failures = Dictionary(
+        let adapters = only.map { only in Adapters.all.filter { only.contains($0.source) } } ?? Adapters.all
+        let summary = try await Refresh.run(store: store, http: http, adapters: adapters)
+        let fetched = Set(summary.sources.map(\.source))
+        let reasons = Dictionary(
             summary.sources.compactMap { result in result.error.map { (result.source, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        empty = Set(summary.sources.filter { $0.windowCount == 0 }.map(\.source))
-        if !summary.sources.isEmpty, failures.count == summary.sources.count {
-            errorText = "No source answered. Check the connection, then try Refresh again."
+        let nothing = Set(summary.sources.filter { $0.windowCount == 0 }.map(\.source))
+        if only == nil {
+            failures = reasons
+            empty = nothing
+            if !summary.sources.isEmpty, failures.count == summary.sources.count {
+                errorText = "No source answered. Check the connection, then try Refresh again."
+            }
+        } else {
+            failures = failures.filter { !fetched.contains($0.key) }.merging(reasons) { $1 }
+            empty = empty.subtracting(fetched).union(nothing)
         }
+        return fetched
     }
 
     /// When the app last started a refresh; the tests set it back.
@@ -749,14 +803,15 @@ final class AppModel: ObservableObject {
 /// How numbers, dates and names are written.
 @MainActor
 enum Fmt {
-    /// 412, 1.2k, 48k.
+    /// 412, 1.2k, 48k. Rounded by quotient and remainder, so no `Int` overflows.
     static func compact(_ n: Int) -> String {
         if n < 1000 { return String(n) }
         if n < 10_000 {
             let tenths = (n + 50) / 100
             return tenths % 10 == 0 ? "\(tenths / 10)k" : "\(tenths / 10).\(tenths % 10)k"
         }
-        return "\((n + 500) / 1000)k"
+        let (thousands, rest) = n.quotientAndRemainder(dividingBy: 1000)
+        return "\(thousands + (rest >= 500 ? 1 : 0))k"
     }
 
     /// 12m ago, 3h ago, 5d ago.

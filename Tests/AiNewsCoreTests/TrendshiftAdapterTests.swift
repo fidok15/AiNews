@@ -20,7 +20,8 @@ private actor FakeHTTP: HTTPClient {
 
     func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
         requests.append(url.absoluteString)
-        return pages[url.absoluteString] ?? HTTPResponse(status: 404)
+        let page = pages[url.absoluteString] ?? HTTPResponse(status: 404)
+        return etag != nil && etag == page.etag ? HTTPResponse(status: 304, etag: etag) : page
     }
 
     func set(_ url: String, _ page: HTTPResponse) { pages[url] = page }
@@ -32,7 +33,7 @@ private func bothRankings() throws -> FakeHTTP {
     var pages: [String: HTTPResponse] = [:]
     for period in Period.allCases {
         pages[GitHubTrendingAdapter.url(period).absoluteString] =
-            HTTPResponse(status: 200, body: try fixture("github_trending_\(period.rawValue).html"))
+            HTTPResponse(status: 200, body: try fixture("github_trending_\(period.rawValue).html"), etag: "W/\"\(period.rawValue)\"")
         pages[TrendshiftAdapter.url(period).absoluteString] =
             HTTPResponse(status: 200, body: try fixture("trendshift_\(period.rawValue).html"))
     }
@@ -90,6 +91,24 @@ private func withStore(_ body: (Store) async throws -> Void) async throws {
         let good = #"{\"rank\":1,\"full_name\":\"a/b\",\"repository_description\":\"[x] {y}\"}"#
         #expect(TrendshiftAdapter.repos(html: #"<script>self.__next_f.push([1,"x:{\"initialData\":[\#(good)]}"])</script>"#)
             .map(\.description) == ["[x] {y}"])
+    }
+
+    /// A page whose rows are not one clean ranking is no ranking: a repository twice, a rank
+    /// twice, a row that fails validation or a dot segment in a name rejects the whole page,
+    /// so a partial snapshot never replaces a complete one.
+    @Test func aMalformedPageIsRejectedWhole() {
+        func page(_ rows: [String]) -> String {
+            #"<script>self.__next_f.push([1,"x:{\"initialData\":[\#(rows.joined(separator: ","))]}"])</script>"#
+        }
+        func row(_ rank: Int, _ name: String) -> String { #"{\"rank\":\#(rank),\"full_name\":\"\#(name)\"}"# }
+        #expect(TrendshiftAdapter.repos(html: page([row(1, "a/b"), row(2, "c/d")])).map(\.name) == ["a/b", "c/d"])
+        #expect(TrendshiftAdapter.repos(html: page([row(1, "a/b"), row(2, "a/b")])).isEmpty)
+        #expect(TrendshiftAdapter.repos(html: page([row(1, "a/b"), row(1, "c/d")])).isEmpty)
+        #expect(TrendshiftAdapter.repos(html: page([row(1, "a/b"), row(2, "c/d/e")])).isEmpty)
+        #expect(TrendshiftAdapter.repos(html: page([row(1, "a/b"), row(0, "c/d")])).isEmpty)
+        for name in ["../b", "a/..", "./b", "a/."] {
+            #expect(TrendshiftAdapter.repos(html: page([row(1, "x/y"), row(2, name)])).isEmpty, "\(name)")
+        }
     }
 
     // MARK: Fetching
@@ -225,6 +244,63 @@ private func withStore(_ body: (Store) async throws -> Void) async throws {
             #expect(summary.sources.map(\.source) == ["trendshift"])
             #expect(summary.sources[0].error?.contains("no repositories found on the daily page") == true)
             #expect(try await store.repos(period: .daily, now: later) == before)
+        }
+    }
+
+    /// A saved repository that left GitHub trending is not GitHub's snapshot when GitHub is
+    /// chosen again: Trendshift's refresh removed the unsaved rows of GitHub's last
+    /// snapshot, so the saved leftover is GitHub's newest row, but not a snapshot.
+    @Test func aSavedLeftoverIsNotTheSnapshotAfterSwitchingBack() async throws {
+        try await withStore { store in
+            func repo(_ name: String, fetched: Date, saved: Bool = false) -> Item {
+                let url = "https://github.com/\(name)"
+                return Item(id: Item.makeID(canonicalKey: url), kind: .repo, source: "github_trending", title: name, url: url,
+                            publishedAt: fetched, score: 10, extra: ["stars_weekly": "5"], fetchedAt: fetched, saved: saved)
+            }
+            let older = now.addingTimeInterval(-7200), newer = now.addingTimeInterval(-3600)
+            try await store.upsert([repo("o/left", fetched: older, saved: true), repo("o/a", fetched: newer), repo("o/b", fetched: newer)])
+            try await store.setSourceState(SourceState(source: "github_trending", lastFetch: newer))
+            #expect(try await store.repos(period: .weekly, now: now).map(\.title) == ["o/a", "o/b"])
+
+            try await store.setRepoRanking(.trendshift)
+            _ = try await Refresh.run(store: store, http: try bothRankings(), adapters: rankings(at: now), now: now)
+            try await store.setRepoRanking(.github)
+            #expect(try await store.repos(period: .weekly, now: now).isEmpty)
+            #expect(try await store.saved().map(\.title) == ["o/left"])
+        }
+    }
+
+    /// GitHub's ETags describe its last snapshot. Once Trendshift's snapshot replaced it,
+    /// they are not sent again: switching back fetches GitHub's pages in full, so the tab is
+    /// not left empty by three 304s for rows that no longer exist.
+    @Test func validatorsOfADisplacedSnapshotAreNotReused() async throws {
+        try await withStore { store in
+            let http = try bothRankings()
+            _ = try await Refresh.run(store: store, http: http, adapters: rankings(at: now), now: now)
+            #expect(try await store.sourceState(for: "github_trending")?.etag != nil)
+            try await store.setRepoRanking(.trendshift)
+            let later = now.addingTimeInterval(60)
+            _ = try await Refresh.run(store: store, http: http, adapters: rankings(at: later), now: later)
+            try await store.setRepoRanking(.github)
+            let last = now.addingTimeInterval(120)
+            _ = try await Refresh.run(store: store, http: http, adapters: rankings(at: last), now: last)
+            #expect(try await !store.repos(period: .monthly, now: last).isEmpty)
+            #expect(try await store.repos(period: .monthly, now: last).allSatisfy { $0.source == "github_trending" })
+        }
+    }
+
+    /// A response of the ranking that is no longer chosen is not stored: the check is in the
+    /// transaction that would write it, so a switch cannot land between check and write.
+    @Test func aResponseOfARankingNoLongerChosenIsNotStored() async throws {
+        try await withStore { store in
+            let result = try await GitHubTrendingAdapter(now: { now }).fetch(since: .distantPast, http: try bothRankings(), state: nil)
+            try await store.setRepoRanking(.trendshift)
+            #expect(try await !store.commit(result.items, state: SourceState(source: "github_trending", etag: "x", lastFetch: now)))
+            #expect(try await store.items(since: .distantPast).isEmpty)
+            #expect(try await store.sourceState(for: "github_trending") == nil)
+            try await store.setRepoRanking(.github)
+            #expect(try await store.commit(result.items, state: SourceState(source: "github_trending", etag: "x", lastFetch: now)))
+            #expect(try await !store.items(since: .distantPast).isEmpty)
         }
     }
 }

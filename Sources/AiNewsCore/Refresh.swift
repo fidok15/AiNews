@@ -136,15 +136,15 @@ public enum Refresh {
                     let source = adapter.source
                     let isOff = { (try? await store.inactiveSources().contains(source)) == true }
                     do {
-                        let state = try await store.sourceState(for: source)
+                        let state = try await store.fetchState(for: source)
                         let result = try await adapter.fetch(
                             since: since, http: WhileOn(http: http, store: store, source: source), state: state)
-                        // Turned off meanwhile: as if it had been off, its state stays as it was.
-                        if await isOff() { return nil }
-                        try await store.commit(Canonical.items(result.items), state: SourceState(
+                        // Turned off meanwhile (or no longer the chosen ranking): as if it had
+                        // been off, its state stays as it was. Checked as it is written.
+                        guard try await store.commit(Canonical.items(result.items), state: SourceState(
                             source: source, etag: result.etag, lastModified: result.lastModified, lastFetch: now,
                             owed: result.owed
-                        ))
+                        )) else { return nil }
                         return (index, .init(source: source, itemCount: result.items.count, error: nil))
                     } catch {
                         if await isOff() { return nil }
