@@ -14,8 +14,8 @@ public enum Constants {
     /// other sources folded beneath it, so a list can hold more items than this.
     public static let newsListLimit = 20
     /// Each Repos list shows at most this many repositories: 10 daily, 20 weekly, 30 monthly.
-    /// GitHub's trending page of a period lists only 15 to 25 repositories, so weekly and
-    /// monthly often show fewer; the view only caps what the snapshot holds.
+    /// GitHub's trending page of a period lists only 15 to 25 repositories and Trendshift's
+    /// 25, so weekly and monthly often show fewer; the view only caps what the snapshot holds.
     public static func repoListLimit(_ period: Period) -> Int {
         switch period {
         case .daily: 10
@@ -131,4 +131,24 @@ public struct Appearance: Sendable, Equatable {
         self.glass = glass
         self.accent = accent
     }
+}
+
+/// Where the GitHub tab's ranking comes from, as the user set it in Settings
+/// (`Store.repoRanking`). Only the chosen source is fetched; the other gets no request, as
+/// if it were off. Stored as its integer raw value in `settings` (`repo_ranking`).
+public enum RepoRanking: Int, Sendable, CaseIterable {
+    case github, trendshift
+
+    public static let defaults = RepoRanking.github
+
+    /// The source whose snapshot the GitHub tab shows.
+    public var source: String {
+        switch self {
+        case .github: GitHubTrendingAdapter.name
+        case .trendshift: TrendshiftAdapter.name
+        }
+    }
+
+    /// The source that is not chosen: never requested.
+    public var other: RepoRanking { self == .github ? .trendshift : .github }
 }

@@ -243,6 +243,10 @@ struct StatusMenu: View {
         ForEach([Tab.papers, .github], id: \.self) { tab in
             ForEach(model.sources(feeding: tab)) { source in toggle(source, category: tab.title) }
         }
+        // Where the GitHub tab's ranking comes from; the same binding as in Settings.
+        Picker("Repository ranking", selection: model.rankingSetting) {
+            ForEach(RepoRanking.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
         Divider()
         if model.canLaunchAtLogin {
             Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))

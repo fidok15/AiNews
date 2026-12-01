@@ -53,7 +53,8 @@ public enum Refresh {
     /// One refresh of a database at a time, across processes (the app and the CLI): a
     /// second one throws `RefreshBusy` before it requests anything (`lock`).
     ///
-    /// Sources in `Store.disabledSources()` are left out before anything is requested, and
+    /// Sources in `Store.inactiveSources()` (turned off, or the repository ranking that is
+    /// not chosen) are left out before anything is requested, and
     /// with Hugging Face Papers off the arXiv categories lookup does not run either. A
     /// source turned off during the refresh gets no further request from it and its answer
     /// is not stored (`WhileOn`); one turned on during it is fetched by a follow-up pass
@@ -74,7 +75,7 @@ public enum Refresh {
         let lock = try lock(store.path)
         defer { close(lock) }
         var summary = RefreshSummary(sources: [], removed: 0)
-        var off = try await store.disabledSources()
+        var off = try await store.inactiveSources()
         var adapters = adapters
         while true {
             let pass = try await pass(
@@ -83,7 +84,7 @@ public enum Refresh {
             summary.removed += pass.removed
             summary.categoriesError = pass.categoriesError ?? summary.categoriesError
             // Turned on during the pass: fetched now, not on the next refresh.
-            let stillOff = try await store.disabledSources()
+            let stillOff = try await store.inactiveSources()
             adapters = adapters.filter { off.contains($0.source) && !stillOff.contains($0.source) }
             guard !adapters.isEmpty else { return summary }
             off = stillOff
@@ -133,7 +134,7 @@ public enum Refresh {
             for (index, adapter) in adapters.enumerated() {
                 group.addTask {
                     let source = adapter.source
-                    let isOff = { (try? await store.disabledSources().contains(source)) == true }
+                    let isOff = { (try? await store.inactiveSources().contains(source)) == true }
                     do {
                         let state = try await store.sourceState(for: source)
                         let result = try await adapter.fetch(
@@ -194,7 +195,7 @@ public enum Refresh {
         let http: HTTPClient, store: Store, source: String
 
         func get(_ url: URL, etag: String?, lastModified: String?) async throws -> HTTPResponse {
-            guard try await !store.disabledSources().contains(source) else { throw TurnedOff() }
+            guard try await !store.inactiveSources().contains(source) else { throw TurnedOff() }
             return try await http.get(url, etag: etag, lastModified: lastModified)
         }
     }

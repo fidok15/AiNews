@@ -41,7 +41,7 @@ enum Sources {
         "import_ai": ("Import AI", .analysis),
         "hackernews": ("Hacker News", .community), "lobsters": ("Lobsters", .community),
         "reddit": ("Reddit", .community), "hf_papers": ("Hugging Face Papers", .community),
-        "github_trending": ("GitHub", .community),
+        "github_trending": ("GitHub", .community), "trendshift": ("Trendshift", .community),
     ]
 }
 
