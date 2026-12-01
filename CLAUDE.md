@@ -933,7 +933,7 @@ Rules:
   repositories, and opens the popover over a borderless window of its own that paints
   `Wallpaper` (dimmed in dark), anchored to a view in that window, not to a status
   item. With `<dir>` it takes news, papers (one label ticked), github and saved in
-  dark and news in light, then exits; without it, or without the permission, it stays
+  dark and news and github in light, then exits; without it, or without the permission, it stays
   up until Control-C. Exit and SIGINT/SIGTERM remove the folder. Pictures come from
   ScreenCaptureKit with `SCShareableContent.currentProcess` (this process's windows
   only) and a `sourceRect` of the popover plus 40 points, so nothing of another app,

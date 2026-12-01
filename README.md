@@ -16,12 +16,11 @@ itself: news and papers after 30 days, a repository when it leaves the ranking.
 </p>
 <p>
   <img src="docs/screenshots/news-light.png" width="400" alt="The AiNews popover in light mode, showing the News tab">
+  <img src="docs/screenshots/github-light.png" width="400" alt="The AiNews popover in light mode, showing the GitHub tab with its language chips">
 </p>
 
 These are the real popover and its Liquid Glass, on real data from a refresh, photographed
 by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from source).
-They were taken with an earlier version, so some details differ from the app today: for
-example, the language on a GitHub row is now a tinted chip instead of a coloured dot.
 
 ## What it shows
 
