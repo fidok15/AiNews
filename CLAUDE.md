@@ -228,6 +228,18 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   never overwrite each other; `Store.setShownTopics` replaces the whole set). Empty
   means every paper. Stored like `disabled_sources` so the CLI can honour it too; today
   the app passes it to `Store.papers(period:topics:)` and the CLI does not read it.
+- `hidden_items(id, hidden_with)`: what the user hid ("not interesting"), one row per item;
+  `hidden_with` is the id that was hidden, so a story's rows go and come back together
+  (`Store.hide`, `unhide`, `unhideAll`) and count once (`hiddenCount`). Papers, News and Repos
+  leave hidden items out in SQL before their limits (`Store.visible`), so the lists refill;
+  Saved, `item(id:)` and the export do not. Nothing is deleted and cleanup, dedupe and the
+  snapshot rule know nothing of it; ids stay when the items go, so a repository that trends
+  again is still hidden. A story is hidden as a whole: hiding marks every unsaved row of its
+  cluster, and a story with any marked row is left out, whatever its `cluster_id` or lead is by
+  now. After clustering the refresh marks the rows that joined a hidden story
+  (`Store.hideJoined`), so it stays hidden when the rows it was hidden with leave it or the
+  window. A saved item is never marked: `hide` returns false for it. Added after the first version of
+  the schema as a new table, so opening an older database touches no row.
 - `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
   `Store.setRefreshSettings`, which given the settings it started from writes only the keys
   that changed, so two quick changes never undo each other; `RefreshSettings` in
@@ -366,7 +378,8 @@ starting at midnight UTC; Repos go by the chosen ranking's own three pages.
 - Saved: `Store.saved()`, `saved = 1` in the tabs' order (news, papers,
   repositories), each kind most recently saved first (`saved_at`).
 
-Papers, News and Repos leave out the items of a source that is off (`disabled_sources`).
+Papers, News and Repos leave out the items of a source that is off (`disabled_sources`)
+and what the user hid (`hidden_items`), for the CLI too.
 
 The 30 day window, the list sizes (`paperListLimit` 30, `newsListLimit` 20,
 `repoListLimit(period)` 10 daily, 20 weekly, 30 monthly) and the period lengths are named constants in one place
@@ -660,7 +673,8 @@ accessory; closing it only hides it). It holds the settings the popover has, thr
 same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
 topic label), so a change in one shows in the other at once, plus the refresh settings
 that live only here (`AppModel.refreshSetting`): General (Launch at login and
-Check for app updates, bundle only; the version; the database path with Show in Finder),
+Check for app updates, bundle only; the version; the database path with Show in Finder;
+"Hidden items: N" with Show all again, disabled at 0),
 Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
 "Appearance" below), Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
 the three below and keeps their values; Background refresh, a `Picker`, with why 30 minutes
@@ -766,12 +780,33 @@ and Increase Contrast change that glass in the system, not in this code.
    with their other sources, 3 × 30 papers, 10 + 20 + 30 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
+   `/` or Command-F shows a search line above the rows (`SearchField`, a system
+   `TextField`; nothing while closed). `AppModel.search` (nil is closed) narrows what is
+   in memory, no query and no request: `AppModel.matches` looks for the text, case and
+   diacritics ignored, in the title, a news row's source name and a repository's
+   description. Papers and repositories are not matched by source: no row shows it and a
+   tab's rows share one, so "face" would find every Hugging Face paper. A row keeps its
+   rank in the full list, Saved keeps the sections that have a match (the header counts the
+   matches), and none reads `No matches for "x".`. A tab change keeps the text, closing the
+   popover clears it. The field sits outside the lazy stack, which drops what scrolls away:
+   it must keep the keyboard while the arrows walk far down.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
    source status, as plain text (rule 8); when sources failed, the count opens
    the same status list.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
 the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
+A right click on a row gives the row's own system menu in place of the gear's
+(`.contextMenu` on `Row`): Open, Copy link, Copy as Markdown (what the export writes),
+Pin or Unpin, Hide (not on Saved, disabled on a pinned row: unpin it first), and on Saved
+Export as Markdown…. Hide and H (`AppModel.hide`) hide for good, on News the whole story, also
+from one of its other sources, and select the next row; a held H hides one row only. The
+notice "Hidden" has Undo (`AppModel.hiddenID`, dropped by any other notice) and stays until
+the popover closes. Copy link (and C, for the selected row)
+copies the url return opens, only a web url (`AppModel.copyLink`). Text reaches the
+pasteboard only through the closure `AppModel.copy`, set in `App.swift`, so tests never
+touch the real one. "Link copied" and "Copied as Markdown" are notices that go by
+themselves after two seconds (`AppModel.say`). Copy link and Hide are also VoiceOver actions.
 A pin shows at once; when the store has no such row any more (a cleanup removed
 it while it was on screen), the pin is undone, the lists reload and a notice says so.
 
@@ -925,14 +960,19 @@ Rules:
   gliding).
 - Keyboard: arrows move through the list (in Saved across its sections, skipping
   the headers) and between tabs, return opens the
-  link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
+  link, C copies it, P pins, H hides (not on Saved, not a pinned row), space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub and E exports the selected row, R refreshes,
-  escape folds everything back, then clears the topic filter, then closes.
+  `/` or Command-F searches, escape closes the search, then folds everything back, then
+  clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
-  popover; a key monitor in `App.swift` passes them to the same handler when
-  an AppKit control (a picker) holds the keyboard or nothing does, so a
-  focused picker does not keep the arrows. Space stays the control's.
+  popover; a key monitor in `App.swift` (`AppDelegate.takes`) passes them to the same
+  handler when an AppKit control (a picker) or the search field holds the keyboard or
+  nothing does, so a focused picker does not keep the arrows. Space stays the control's.
+  While the search field has the keyboard (`AppModel.searchFocused`, set as it opens) the
+  handler, where both ways end, takes only up, down, return and escape; every other key
+  types. Keys with Command, Control or Option are no shortcuts, except Command-F. The app
+  delegate sets a main menu that is never shown, only so Command-X, C, V and A work in the field.
   Rows and controls carry VoiceOver labels.
 - Look at the work, and know what each check can show. `--snapshot` renders
   offscreen and needs no screen recording permission, but Liquid Glass does

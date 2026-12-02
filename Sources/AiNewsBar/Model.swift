@@ -86,11 +86,23 @@ final class AppModel: ObservableObject {
     /// and shows `errorText` after a failed export when the popover is closed.
     var chooseFile: (String) async -> URL? = { _ in nil }
     var exportFailed: () -> Void = {}
+    /// Set by the app delegate: puts text on the pasteboard.
+    var copy: (String) -> Void = { _ in }
     @Published private(set) var developed = false
     @Published var errorText: String?
     /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
     /// the right-click refresh shows `errorText` as its own failure.
-    @Published var notice: String?
+    @Published var notice: String? { didSet { hiddenID = nil } }
+    /// What the notice "Hidden" is about, for its Undo; any other notice takes it away.
+    private(set) var hiddenID: String?
+    /// How many items (a story is one) the user hid, for Settings.
+    @Published private(set) var hiddenCount = 0
+    /// What the search field holds; nil while the search is closed. It narrows the lists in
+    /// memory: no store query, no request.
+    @Published var search: String? { didSet { if search == nil { searchFocused = false } } }
+    /// The search field has the keyboard, so keys type in it (`handle`). Set as it opens, not
+    /// when the focus arrives, so a key typed in between is no shortcut either.
+    @Published var searchFocused = false
     @Published private(set) var isOpen = false
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
@@ -262,6 +274,7 @@ final class AppModel: ObservableObject {
             // The repository ranking that is not chosen is not a source here: no line, no status.
             let off = try await store.inactiveSources()
             let ranking = try await store.repoRanking()
+            let hidden = try await store.hiddenCount()
             var lines: [SourceLine] = []
             for adapter in Adapters.all where adapter.source != ranking.other.source {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
@@ -280,6 +293,7 @@ final class AppModel: ObservableObject {
                 self.repos = repos
                 self.news = news
                 repoRanking = ranking
+                hiddenCount = hidden
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
                 sources = lines
@@ -295,7 +309,7 @@ final class AppModel: ObservableObject {
 
     // MARK: What is on screen
 
-    var stories: [Story] { news[period] ?? [] }
+    var stories: [Story] { (news[period] ?? []).filter { matches($0.item) } }
 
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
@@ -306,24 +320,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Rows in keyboard order for the current tab.
+    /// What the arrows walk: the rows, and on News the other sources of an unfolded story.
     var cursorList: [Item] {
-        switch tab {
-        case .news:
-            stories.flatMap { row in
-                [row.item] + (expanded.contains(row.id) ? row.others : [])
-            }
-        case .papers, .github: ranked
-        case .saved: savedSections.flatMap(\.items)
-        }
+        entries.flatMap { [$0.item] + (tab == .news && expanded.contains($0.id) ? $0.others : []) }
+    }
+
+    /// The text searched for; empty shows every row.
+    var query: String { (search ?? "").trimmingCharacters(in: .whitespaces) }
+
+    /// Whether the search leaves a row: its title, a news row's source name or a repository's
+    /// description contains the text, case and diacritics ignored. Papers and repositories
+    /// show no source: all rows of a tab share one, so "face" would find every Hugging Face paper.
+    func matches(_ item: Item) -> Bool {
+        let text = query
+        let shown = [item.title, item.kind == .news ? Fmt.sourceName(item.source) : "", item.kind == .repo ? item.summary ?? "" : ""]
+        return text.isEmpty || shown.contains { $0.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     /// Saved in sections, in the order of the tabs; a kind with nothing saved has none.
-    /// With one kind picked (`savedKind`), only that kind's section.
+    /// With one kind picked (`savedKind`), only that kind's section; only what the search leaves.
     var savedSections: [(tab: Tab, items: [Item])] {
         [Tab.news, .papers, .github].compactMap { tab in
             guard savedKind == .saved || savedKind == tab else { return nil }
-            let items = saved.filter { $0.kind == tab.kind }
+            let items = saved.filter { $0.kind == tab.kind && matches($0) }
             return items.isEmpty ? nil : (tab, items)
         }
     }
@@ -582,6 +601,7 @@ final class AppModel: ObservableObject {
         isOpen = false
         developed = false
         notice = nil
+        search = nil
     }
 
     // MARK: Refresh
@@ -731,6 +751,55 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Hide
+
+    /// Hides an item for good (`Store.hide`), a story as a whole, also from one of its other
+    /// sources. A pinned one is not hidden. The next row is selected when this one was.
+    @discardableResult
+    func hide(_ item: Item) -> Task<Void, Never> {
+        let rows = entries
+        let index = rows.firstIndex { $0.id == item.id || $0.others.contains { $0.id == item.id } }
+        let row = index.map { rows[$0].item } ?? item
+        guard let store, !isSaved(item), !isSaved(row) else { return Task {} }
+        if let index, cursorID == item.id {
+            cursorID = (rows.dropFirst(index + 1).first ?? rows.prefix(index).last)?.id
+        }
+        return Task {
+            do {
+                let hidden = try await store.hide(id: row.id)
+                // Not hidden: the row is gone, or was pinned meanwhile (the CLI), which the reload shows.
+                if !hidden, try await store.item(id: row.id) == nil { errorText = Self.notStored("hide") }
+                await reload()
+                guard hidden else { return }
+                notice = "Hidden"
+                hiddenID = row.id
+            } catch {
+                errorText = "Could not hide this (\(error)). Try again."
+            }
+        }
+    }
+
+    /// The notice's Undo.
+    @discardableResult
+    func undoHide() -> Task<Void, Never> {
+        guard let id = hiddenID else { return Task {} }
+        return Task { await unhide { try await $0.unhide(id: id) } }
+    }
+
+    /// Settings: everything hidden is back.
+    func showHiddenAgain() async { await unhide { try await $0.unhideAll() } }
+
+    private func unhide(_ change: (Store) async throws -> Void) async {
+        guard let store else { return }
+        do {
+            try await change(store)
+            if hiddenID != nil { notice = nil }
+        } catch {
+            errorText = "Could not show this again (\(error)). Try again."
+        }
+        await reload()
+    }
+
     // MARK: Export
 
     /// Asks where to write one item as Markdown and writes it there: what `ainews export <id>`
@@ -741,12 +810,11 @@ final class AppModel: ObservableObject {
         return Task {
             var name: String?
             do {
-                guard let stored = try await store.item(id: item.id) else {
+                guard let (title, text) = try await markdown(item, store) else {
                     errorText = Self.notStored("export")
                     return await reload()
                 }
-                let text = Markdown.item(try await store.withOthers([stored])[0], off: try await store.disabledSources())
-                guard let url = await chooseFile(Markdown.fileName(stored.title)) else { return }
+                guard let url = await chooseFile(Markdown.fileName(title)) else { return }
                 name = url.lastPathComponent
                 // Not atomic: that writes a second file beside this one, and the panel gave
                 // access to this one only (Downloads is a protected folder).
@@ -761,6 +829,52 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The item read again from the store, with its story's other sources; nil when it is gone.
+    private func markdown(_ item: Item, _ store: Store) async throws -> (title: String, text: String)? {
+        guard let stored = try await store.item(id: item.id) else { return nil }
+        return (stored.title, Markdown.item(try await store.withOthers([stored])[0], off: try await store.disabledSources()))
+    }
+
+    // MARK: Copy
+
+    /// Copies the url return opens, under the same rule (`openWeb`).
+    func copyLink(_ item: Item) {
+        guard Canonical.isWebURL(item.url) else { return }
+        copy(item.url)
+        say("Link copied")
+    }
+
+    /// Copies what `export` writes.
+    @discardableResult
+    func copyMarkdown(_ item: Item) -> Task<Void, Never> {
+        guard let store else { return Task {} }
+        return Task {
+            do {
+                guard let (_, text) = try await markdown(item, store) else {
+                    errorText = Self.notStored("copy")
+                    return await reload()
+                }
+                copy(text)
+                say("Copied as Markdown")
+            } catch {
+                errorText = "Could not copy this (\(error)). Try again."
+            }
+        }
+    }
+
+    /// A notice that goes by itself after a moment, unless another one took its place.
+    private func say(_ text: String) {
+        notice = text
+        notices += 1
+        let shown = notices
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if shown == notices, notice == text { notice = nil }
+        }
+    }
+
+    private var notices = 0
+
     /// The window cleanup (another refresh, the CLI) removed the row while it was on screen.
     private static func notStored(_ verb: String) -> String {
         "Could not \(verb) this: it is no longer stored, because it left the "
@@ -769,14 +883,24 @@ final class AppModel: ObservableObject {
 
     // MARK: Keyboard
 
-    /// Arrow keys move through the list and between tabs, return opens the link, P pins,
+    /// Arrow keys move through the list and between tabs, return opens the link, C copies it, P pins,
+    /// H hides (not on Saved),
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
-    /// Papers or GitHub and E exports the row, R refreshes, escape folds everything back, then
-    /// clears the topic filter.
-    func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
+    /// Papers or GitHub and E exports the row, R refreshes, / opens the search, escape closes
+    /// the search, then folds everything back, then clears the topic filter.
+    func handle(_ press: KeyPress) -> Bool {
+        // With a modifier it is not a shortcut of the list; the key monitor has Command-F.
+        press.modifiers.isDisjoint(with: [.command, .control, .option])
+            && handle(key: press.key, characters: press.characters, repeats: press.phase == .repeat)
+    }
 
     /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
-    func handle(key: KeyEquivalent, characters: String) -> Bool {
+    /// Both ways in end here, so this is the one place that keeps typing apart from the
+    /// shortcuts: while the search field has the keyboard, every key is the field's but up,
+    /// down, return and escape.
+    /// `repeats` is a key held down: H selects the next row, so it must not hide that one too.
+    func handle(key: KeyEquivalent, characters: String, repeats: Bool = false) -> Bool {
+        if searchFocused, ![.upArrow, .downArrow, .return, .escape].contains(key) { return false }
         let current = cursorList.first { $0.id == cursorID }
         switch key {
         case .downArrow: moveCursor(1)
@@ -789,7 +913,9 @@ final class AppModel: ObservableObject {
             guard let entry = entries.first(where: { $0.id == cursorID }), entry.unfolds else { return false }
             toggleExpanded(entry.id)
         case .escape:
-            if !expanded.isEmpty {
+            if search != nil {
+                search = nil
+            } else if !expanded.isEmpty {
                 withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
             } else if tab == .papers, !topics.isEmpty {
                 Task { await setTopics([]) }
@@ -800,8 +926,11 @@ final class AppModel: ObservableObject {
         default:
             switch characters {
             case "p": if let current { togglePin(current) }
+            case "c": if let current { copyLink(current) }
+            case "h" where tab != .saved: if let current, !repeats { hide(current) }
             case "e" where tab == .saved: if let current { export(current) }
             case "r": Task { await refresh() }
+            case "/": openSearch()
             case "d" where tab.hasPeriod: select(Period.daily)
             case "w" where tab.hasPeriod: select(Period.weekly)
             case "m" where tab.hasPeriod: select(Period.monthly)
@@ -813,6 +942,12 @@ final class AppModel: ObservableObject {
             }
         }
         return true
+    }
+
+    /// Shows the search field, with its text if it was open already, and gives it the keyboard.
+    func openSearch() {
+        search = search ?? ""
+        searchFocused = true
     }
 
     private func moveCursor(_ step: Int) {

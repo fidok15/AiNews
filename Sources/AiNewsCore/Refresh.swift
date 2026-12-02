@@ -186,6 +186,7 @@ public enum Refresh {
         for item in items where item.clusterID != clusters[item.id] {
             try await store.setClusterID(clusters[item.id], id: item.id)
         }
+        try await store.hideJoined()
         return RefreshSummary(sources: counted, removed: removed, categoriesError: categoriesError)
     }
 

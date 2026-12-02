@@ -53,12 +53,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Space stays the control's.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
             guard let window = event.window, window == popover.contentViewController?.view.window,
-                  window.firstResponder is NSControl || window.firstResponder === window,
-                  event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-                  let character = event.charactersIgnoringModifiers?.first, character != " ",
-                  model.handle(key: KeyEquivalent(character), characters: String(character)) else { return event }
+                  Self.takes(event, in: window, model) else { return event }
             return nil
         }
+        // Never shown (no Dock icon, no menu bar of its own): it gives the search field
+        // Command-X, C, V and A, which AppKit takes from the main menu.
+        let edit = NSMenuItem()
+        edit.submenu = NSMenu(title: "Edit")
+        for (title, action, key) in [("Cut", #selector(NSText.cut), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                                     ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a")] {
+            edit.submenu?.addItem(withTitle: title, action: action, keyEquivalent: key)
+        }
+        NSApp.mainMenu = NSMenu()
+        NSApp.mainMenu?.addItem(edit)
         Task {
             await model.start()
             if CommandLine.arguments.contains("--inspect") { inspect() }
@@ -66,8 +73,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Task { announceUpdate() }
         model.chooseFile = { [unowned self] in await chooseFile(named: $0) }
         model.exportFailed = { [unowned self] in alertError("AiNews could not export") }
+        model.copy = {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString($0, forType: .string)
+        }
         model.openSettings = { [unowned self] in showSettings() }
         if Self.bundled { model.checkForAppUpdates = { [unowned self] in checkForUpdates() } }
+    }
+
+    /// Whether the model takes a key from the popover's window before the window sees it:
+    /// Command-F always; the list's keys while a control, the search field or nothing has the
+    /// keyboard. From the search field the model takes only up, down, return and escape
+    /// (`AppModel.handle`), and none while an input method composes: they are its keys then.
+    static func takes(_ event: NSEvent, in window: NSWindow, _ model: AppModel) -> Bool {
+        guard let character = event.charactersIgnoringModifiers?.first else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, character == "f" {
+            model.openSearch()
+            return true
+        }
+        let responder = window.firstResponder
+        guard responder is NSControl || responder is NSText || responder === window,
+              (responder as? NSTextView)?.hasMarkedText() != true,
+              modifiers.isDisjoint(with: [.command, .control, .option]), character != " " else { return false }
+        return model.handle(key: KeyEquivalent(character), characters: String(character), repeats: event.isARepeat)
     }
 
     /// A right click (or control-click) opens the menu (`menu`); a left click the popover.

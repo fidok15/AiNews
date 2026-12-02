@@ -312,7 +312,7 @@ private func runCLI(_ arguments: [String], database: URL) throws -> (out: String
 
         // Saved in this order, so each kind lists the later one first.
         let saved: [(String, Kind)] = [("r1", .repo), ("p1", .paper), ("n1", .news), ("n2", .news), ("p2", .paper)]
-        let rows = (saved + [("other", .news)]).map { id, kind in
+        let rows = (saved + [("other", .news), ("p3", .paper), ("n3", .news)]).map { id, kind in
             Item(id: id, kind: kind, source: "openai", title: id, url: "https://example.com/\(id)", publishedAt: .now,
                  clusterID: id == "n1" || id == "other" ? "n1" : nil)
         }
@@ -325,6 +325,14 @@ private func runCLI(_ arguments: [String], database: URL) throws -> (out: String
         #expect(all.out.split(separator: "\n").filter { $0.hasPrefix("#") }
             == ["# News", "## n2", "## n1", "# Papers", "## p2", "## p1", "# GitHub", "## r1"])
         #expect(all.out.contains("- other (openai): <https://example.com/other>"))
+        // A hidden item leaves its list, and its export still works.
+        #expect(try runCLI(["list", "papers"], database: database).out.contains("p3"))
+        #expect(try await store.hide(id: "p3"))
+        let papers = try runCLI(["list", "papers"], database: database)
+        #expect(papers.status == 0 && papers.out.contains("p1") && !papers.out.contains("p3"))
+        #expect(try runCLI(["export", "p3"], database: database).out.hasPrefix("# p3\n"))
+        #expect(try await store.hide(id: "n3"))
+        #expect(try !runCLI(["list", "news"], database: database).out.contains("n3"))
         // Not saved is exported too.
         #expect(try runCLI(["export", "other"], database: database).out.hasPrefix("# other\n\n<https://example.com/other>\n"))
     }

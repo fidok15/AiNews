@@ -447,3 +447,51 @@ private let unchangedTrending = FakeAdapter(source: "github_trending") { _, stat
         #expect(summary.sources.first?.windowCount == 3)
     }
 }
+
+/// A hidden story is hidden as a whole, whichever of its rows was picked, and stays hidden
+/// when a refresh adds a row to it, when its lead changes, and when the rows that were there
+/// when it was hidden are gone. Every other story, and the list's limit, is as before.
+@Test func aHiddenStoryStaysHiddenAsAWhole() async throws {
+    try await withStore { store in
+        let first = news("Voxtral 3 is out", url: "https://news.example/voxtral", source: "the_verge", ageDays: 3)
+        let second = news("Voxtral 3 is out now", url: "https://tech.example/voxtral", source: "techcrunch", ageDays: 2)
+        // Announced later by its publisher, who then leads the story.
+        let publisher = news("Introducing Voxtral 3", url: "https://mistral.example/voxtral-3", source: "mistral", ageDays: 1)
+        let fillers = (1...25).map { news("Filler\($0) topic\($0)", url: "https://f.example/\($0)", source: "openai", ageDays: 4) }
+        func refresh(_ items: [Item], now: Date = now) async throws {
+            let adapter = FakeAdapter(source: "openai") { _, _ in FetchResult(items: items) }
+            _ = try await Refresh.run(store: store, http: NoHTTP(), adapters: [adapter], now: now)
+        }
+        func shown(_ now: Date = now) async throws -> [String] { try await store.news(period: .monthly, now: now).map(\.item.title) }
+        func onlyFillers() async throws -> Bool {
+            let titles = try await shown()
+            return titles.count == 20 && titles.allSatisfy { $0.hasPrefix("Filler") }
+        }
+
+        try await refresh([first, second] + fillers)
+        let before = try await shown()
+        #expect(before.first == first.title && before.count == 20)
+        // Hidden from its second source; counted once.
+        #expect(try await store.hide(id: second.id))
+        #expect(try await onlyFillers())
+        #expect(try await store.hiddenCount() == 1)
+
+        try await refresh([publisher])
+        #expect(try await store.item(id: first.id)?.clusterID == publisher.id)
+        #expect(try await onlyFillers())
+
+        // The first two have left the window; the publisher's post, alone now, was never
+        // listed when the story was hidden.
+        let later = now.addingTimeInterval(29.5 * day)
+        try await refresh([], now: later)
+        #expect(try await store.item(id: first.id) == nil)
+        #expect(try await store.item(id: second.id) == nil)
+        #expect(try await store.item(id: publisher.id)?.clusterID == nil)
+        #expect(try await shown(later).isEmpty)
+        #expect(try await store.hiddenCount() == 1)
+
+        // Undone by the row it was hidden with: the whole story is back.
+        try await store.unhide(id: second.id)
+        #expect(try await shown(later) == [publisher.title])
+    }
+}

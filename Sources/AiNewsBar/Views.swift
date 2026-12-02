@@ -44,6 +44,8 @@ struct RootView: View {
             .focusEffectDisabled()
             .onKeyPress(phases: [.down, .repeat]) { model.handle($0) ? .handled : .ignored }
             .onChange(of: model.isOpen, initial: true) { focused = model.isOpen }
+            // The search field is gone: the keyboard is the list's again.
+            .onChange(of: model.search == nil) { if model.search == nil, model.isOpen { focused = true } }
             .contextMenu { StatusMenu() }
             .animation(Motion.fade, value: model.errorText)
             .animation(Motion.fade, value: model.notice)
@@ -346,7 +348,8 @@ extension AppModel {
     var lines: [Line] {
         switch tab {
         case .news: stories.map { .row(Entry(item: $0.item, others: $0.others)) }
-        case .papers, .github: ranked.enumerated().map { .row(Entry(item: $1, rank: $0 + 1)) }
+        // Ranked before the search, so a row keeps its rank in the full list.
+        case .papers, .github: ranked.enumerated().filter { matches($1) }.map { .row(Entry(item: $1, rank: $0 + 1)) }
         case .saved:
             // One kind picked: its rows alone, the switch already says what they are.
             savedSections.flatMap { section in
@@ -357,7 +360,9 @@ extension AppModel {
     }
 
     var emptyText: String {
-        switch tab {
+        // A tab whose sources are off says that: it is why nothing is there.
+        if !query.isEmpty, !tabIsOff { return "No matches for \"\(query)\"." }
+        return switch tab {
         case .saved:
             switch savedKind {
             case .news: "No saved news yet.\nPin a story to keep it here."
@@ -396,26 +401,31 @@ struct ItemList: View {
         let lines = model.lines
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 0) {
+                VStack(spacing: 0) {
                     Color.clear.frame(height: 4).id("top")
-                    // Its menu and button are system controls: they come and go without a fade.
-                    if model.tab == .papers { TopicFilter().modifier(HoldsGlass(name: "topics")).transition(.identity) }
-                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                        Group {
-                            switch line {
-                            case .header(let tab, let count): SectionHeader(tab: tab, count: count)
-                            case .row(let entry):
-                                // A row before a header or at the end has no divider under it.
-                                let next = lines.indices.contains(index + 1) ? lines[index + 1] : nil
-                                Row(entry: entry, last: next.map { if case .header = $0 { true } else { false } } ?? true)
+                    // Outside the lazy stack, which drops what scrolls away: the field keeps the
+                    // keyboard while the arrows walk far down. No fade, as for the topics.
+                    if model.search != nil { SearchField().modifier(HoldsGlass(name: "search")).transition(.identity) }
+                    LazyVStack(spacing: 0) {
+                        // Its menu and button are system controls: they come and go without a fade.
+                        if model.tab == .papers { TopicFilter().modifier(HoldsGlass(name: "topics")).transition(.identity) }
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            Group {
+                                switch line {
+                                case .header(let tab, let count): SectionHeader(tab: tab, count: count)
+                                case .row(let entry):
+                                    // A row before a header or at the end has no divider under it.
+                                    let next = lines.indices.contains(index + 1) ? lines[index + 1] : nil
+                                    Row(entry: entry, last: next.map { if case .header = $0 { true } else { false } } ?? true)
+                                }
                             }
+                            .modifier(Entrance(step: 2 + index))
+                            .id(line.id)
+                            .transition(transition)
                         }
-                        .modifier(Entrance(step: 2 + index))
-                        .id(line.id)
-                        .transition(transition)
                     }
+                    .padding(.bottom, 4)
                 }
-                .padding(.bottom, 4)
             }
             .onChange(of: model.cursorID) { _, id in
                 // Under Reduce Motion the list jumps to the row instead of gliding.
@@ -424,6 +434,7 @@ struct ItemList: View {
             .onChange(of: model.tab) { proxy.scrollTo("top", anchor: .top) }
             .onChange(of: model.period) { proxy.scrollTo("top", anchor: .top) }
             .onChange(of: model.savedKind) { proxy.scrollTo("top", anchor: .top) }
+            .onChange(of: model.search) { proxy.scrollTo("top", anchor: .top) }
         }
         .overlay {
             if lines.isEmpty {
@@ -482,6 +493,27 @@ struct SectionHeader: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tab.title), \(count) saved")
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The line above the list while the search is open: the system's text field, nothing else.
+struct SearchField: View {
+    @EnvironmentObject private var model: AppModel
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        // As it goes, the field writes its text back once more: that must not reopen the search.
+        TextField("Search", text: Binding(get: { model.search ?? "" }, set: { if model.search != nil { model.search = $0 } }),
+                  prompt: Text("Search this list"))
+            .textFieldStyle(.roundedBorder)
+            .labelsHidden()
+            .focused($typing)
+            .onAppear { typing = model.searchFocused }
+            // `/` or Command-F again puts the keyboard back; a click elsewhere takes it away.
+            .onChange(of: model.searchFocused) { typing = model.searchFocused }
+            .onChange(of: typing) { model.searchFocused = typing }
+            .padding(.horizontal, Layout.margin)
+            .padding(.vertical, 6)
     }
 }
 
@@ -706,11 +738,23 @@ struct Row: View {
         .animation(Motion.hover, value: hover)
         .animation(Motion.hover, value: model.cursorID == item.id)
         .animation(Motion.press, value: pressed)
+        // In place of the root view's menu. The system's menu, nothing drawn.
+        .contextMenu {
+            Button("Open") { model.openURL(item) }
+            Button("Copy link") { model.copyLink(item) }
+            Button("Copy as Markdown") { model.copyMarkdown(item) }
+            Divider()
+            Button(saved ? "Unpin" : "Pin") { model.togglePin(item) }
+            if model.tab != .saved { Button("Hide") { model.hide(item) }.disabled(saved) }
+            if model.tab == .saved { Button("Export as Markdown…") { model.export(item) } }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.openURL(item) }
         .accessibilityAction(named: saved ? "Unpin" : "Pin") { model.togglePin(item) }
         .accessibilityActions {
+            Button("Copy link") { model.copyLink(item) }
+            if model.tab != .saved, !saved { Button("Hide") { model.hide(item) } }
             if model.tab == .saved { Button("Export as Markdown") { model.export(item) } }
         }
     }
@@ -958,7 +1002,7 @@ struct Footer: View {
 
 // MARK: Notice
 
-/// Says what went wrong and what to do about it, or that an export was written.
+/// Says what went wrong and what to do about it, or what was done, with Undo after hiding.
 struct Notice: View {
     let text: String
     @EnvironmentObject private var model: AppModel
@@ -967,6 +1011,7 @@ struct Notice: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(text).font(Face.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if model.errorText == nil, model.hiddenID != nil { Button("Undo") { model.undoHide() } }
             Button("Dismiss") {
                 // Only the one shown: an error covers the good news.
                 if model.errorText != nil { model.errorText = nil } else { model.notice = nil }

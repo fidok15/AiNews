@@ -58,6 +58,7 @@ public actor Store {
             CREATE TABLE IF NOT EXISTS disabled_sources (source TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS shown_topics (topic TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS hidden_items (id TEXT PRIMARY KEY, hidden_with TEXT NOT NULL);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -268,7 +269,7 @@ public actor Store {
             """
             WHERE kind = 'repo' AND source = ?1 AND fetched_at = \(Self.snapshot)
                 AND MAX(fetched_at, COALESCE(\(confirmed), 0)) >= ?2
-                AND COALESCE(\(rank), \(gained)) IS NOT NULL AND \(Self.enabled)
+                AND COALESCE(\(rank), \(gained)) IS NOT NULL AND \(Self.enabled) AND \(Self.visible)
             ORDER BY COALESCE(\(rank), 0), \(gained) DESC, score DESC LIMIT ?3
             """,
             [source, Constants.windowStart(now: now).timeIntervalSince1970, Constants.repoListLimit(period)]
@@ -312,7 +313,7 @@ public actor Store {
             "instr(',' || json_extract(extra, '$.topics') || ',', ?) > 0"
         }.joined(separator: " OR ") + ")"
         return try items(
-            "WHERE kind = 'paper' AND \(filter) \(labelled) AND \(Self.enabled) ORDER BY score DESC, published_at DESC LIMIT ?",
+            "WHERE kind = 'paper' AND \(filter) \(labelled) AND \(Self.enabled) AND \(Self.visible) ORDER BY score DESC, published_at DESC LIMIT ?",
             [start.timeIntervalSince1970] + keys + [Constants.paperListLimit]
         )
     }
@@ -341,7 +342,7 @@ public actor Store {
             WITH n AS (
                 SELECT \(Self.story) AS story, source,
                     CASE WHEN 'hackernews' IN \(off) THEN NULL ELSE score END AS score, published_at, extra FROM items
-                WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled)
+                WHERE kind = 'news' AND published_at >= ? AND \(Self.enabled) AND \(Self.visible)
             ),
             c AS (SELECT story, COUNT(*) AS sources FROM (\(carriers)) GROUP BY story)
             SELECT n.story FROM n JOIN c ON c.story = n.story GROUP BY n.story
@@ -414,6 +415,53 @@ public actor Store {
             [saved, saved, now.timeIntervalSince1970, id]
         )
         return sqlite3_changes(db) > 0
+    }
+
+    // MARK: Hidden items
+
+    /// Papers, News and Repos leave out what the user hid, before their limits. A story goes
+    /// as a whole: one hidden row is enough, whatever its cluster is called or led by now.
+    private static let visible = "\(story) NOT IN (SELECT \(story) FROM items WHERE id IN (SELECT id FROM hidden_items))"
+
+    /// Hides an item for good, a news item with every row of its story (each marked with
+    /// `hidden_with`, the id given here). Ids are kept when the items go, so a repository that
+    /// trends again stays hidden. Saved items are never marked; returns false when this one is
+    /// saved or not stored.
+    @discardableResult
+    public func hide(id: String) throws -> Bool {
+        try run(
+            """
+            INSERT OR REPLACE INTO hidden_items SELECT id, ?1 FROM items
+            WHERE saved = 0 AND \(Self.story) = (SELECT \(Self.story) FROM items WHERE id = ?1 AND saved = 0)
+            """,
+            [id]
+        )
+        return sqlite3_changes(db) > 0
+    }
+
+    /// Marks the rows that joined a hidden story. The refresh calls it after clustering, so
+    /// the story stays hidden when the rows it was hidden with leave it or the window.
+    public func hideJoined() throws {
+        try run(
+            """
+            INSERT OR IGNORE INTO hidden_items
+            SELECT joined.id, MIN(hidden_with) FROM hidden_items JOIN items AS old ON old.id = hidden_items.id
+            JOIN items AS joined ON joined.cluster_id = old.cluster_id
+            WHERE joined.kind = 'news' AND joined.saved = 0 GROUP BY joined.id
+            """
+        )
+    }
+
+    /// Undoes `hide(id:)`, the rows that joined the story since included.
+    public func unhide(id: String) throws {
+        try run("DELETE FROM hidden_items WHERE hidden_with = ?", [id])
+    }
+
+    public func unhideAll() throws { try run("DELETE FROM hidden_items") }
+
+    /// How many times something was hidden: a story counts once, however many rows it has.
+    public func hiddenCount() throws -> Int {
+        try run("SELECT COUNT(DISTINCT hidden_with) FROM hidden_items", []) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
     }
 
     /// Writes a paper's `topics`, and its `arxiv_categories` when given, in SQLite: every

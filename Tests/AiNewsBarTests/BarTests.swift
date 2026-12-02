@@ -107,8 +107,9 @@ private let requested = Adapters.all.count - 1
 /// The list builds only the rows on screen. With an eager stack every row was built, laid
 /// out and animated on each change of tab, period, cursor or data: 470 News rows took
 /// 160 to 410 ms per switch and 114 ms per arrow key. Counting rows needs no clock.
-/// Saved, with its section headers, is drawn by the same lazy list.
-@MainActor @Test(arguments: [AiNewsBar.Tab.papers, .saved]) func theListBuildsOnlyTheRowsOnScreen(tab: AiNewsBar.Tab) async throws {
+/// Saved, with its section headers, is drawn by the same lazy list, and so is a search.
+@MainActor @Test(arguments: [(AiNewsBar.Tab.papers, nil), (.saved, nil), (.saved, "e")])
+func theListBuildsOnlyTheRowsOnScreen(tab: AiNewsBar.Tab, search: String?) async throws {
     let model = AppModel(demo: true)
     model.frozenTime = 1000
     await model.start()
@@ -118,6 +119,7 @@ private let requested = Adapters.all.count - 1
         }
     }
     model.pose(tab: tab, period: .monthly)
+    model.search = search
     let entries = model.entries.map(\.id)
     #expect(entries.count > 20)
     Row.made = []
@@ -1097,6 +1099,7 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     await model.start()
     if off { await model.setEnabled(false, sources: model.sources(feeding: tab).map(\.id), name: tab.title) }
     model.pose(tab: tab, period: .weekly)
+    model.openSearch()
     HoldsGlass.seen = [:]
     let host = NSHostingView(rootView: RootView().environmentObject(model))
     host.frame = CGRect(origin: .zero, size: Layout.popover)
@@ -1104,7 +1107,7 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     // The marks were drawn, so the check is not empty.
-    let marks = ["header", "tabs", "footer"] + (tab == .papers ? ["topics"] : []) + (off ? ["turn on"] : [])
+    let marks = ["header", "tabs", "footer", "search"] + (tab == .papers ? ["topics"] : []) + (off ? ["turn on"] : [])
     #expect(marks.allSatisfy { HoldsGlass.seen[$0] != nil }, "\(HoldsGlass.seen)")
     #expect(HoldsGlass.seen.filter(\.value).isEmpty, "\(HoldsGlass.seen.filter(\.value).keys.sorted())")
 }
@@ -1296,4 +1299,410 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     host.layoutSubtreeIfNeeded()
     #expect(!Row.made.isEmpty)
     #expect(ExportButton.made.isEmpty == (tab != .saved))
+}
+
+// MARK: Search
+
+/// A demo model with a few items of its own to search for, in memory like any other row.
+@MainActor private func searchModel() async throws -> AppModel {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    func item(_ key: String, _ kind: Kind, _ source: String, _ title: String, summary: String? = nil, score: Int, extra: [String: String] = [:]) -> Item {
+        let url = "https://example.com/\(key)"
+        return Item(id: Item.makeID(canonicalKey: url), kind: kind, source: source, title: title, url: url,
+                    summary: summary, publishedAt: Date(), score: score, extra: extra)
+    }
+    try await #require(model.store).upsert([
+        item("a", .news, "mit_tech_review", "Café Zürich opens", score: 1),
+        item("b", .paper, "hf_papers", "Zürich maps, naïvely", summary: "about quokkas", score: 1),
+    ])
+    await model.reload(animated: false)
+    return model
+}
+
+/// The text is looked for in the title, whatever the case and the accents, in a news row's
+/// source name and in a repository's description, on the tab's rows in memory.
+@MainActor @Test func searchFiltersTheRowsInMemory() async throws {
+    let model = try await searchModel()
+    let all = model.entries.map(\.id)
+    model.openSearch()
+    // Open but empty: every row.
+    #expect(model.entries.map(\.id) == all)
+    for text in ["cafe zurich", "CAFÉ", "  Zürich "] {
+        model.search = text
+        #expect(model.entries.map(\.item.title) == ["Café Zürich opens"], "\(text)")
+    }
+    // The source's display name, not its id.
+    model.search = "technology rev"
+    #expect(!model.entries.isEmpty && model.entries.allSatisfy { $0.item.source == "mit_tech_review" })
+    model.search = "mit_tech"
+    #expect(model.entries.isEmpty)
+
+    // Changing the tab keeps the text. A paper's abstract is not searched, and neither is the
+    // one source all papers share, which no row shows.
+    model.search = "zurich"
+    model.select(Tab.papers)
+    #expect(model.search == "zurich" && model.entries.map(\.item.title) == ["Zürich maps, naïvely"])
+    for text in ["quokkas", "hugging face papers"] {
+        model.search = text
+        #expect(model.entries.isEmpty, "\(text)")
+    }
+
+    // A repository's description.
+    model.search = nil
+    model.select(Tab.github)
+    let repo = try #require(model.entries.last { $0.item.summary?.isEmpty == false })
+    model.search = String(try #require(repo.item.summary).uppercased().prefix(24))
+    #expect(model.entries.map(\.id).contains(repo.id) && model.entries.count < 5)
+}
+
+/// A row keeps the rank it has in the full list.
+@MainActor @Test(arguments: [AiNewsBar.Tab.papers, .github]) func searchKeepsTheRank(tab: AiNewsBar.Tab) async throws {
+    let model = try await searchModel()
+    model.select(tab)
+    let last = try #require(model.entries.last)
+    #expect(last.rank == model.entries.count && model.entries.count > 1)
+    model.search = last.item.title
+    #expect(model.entries.map(\.id) == [last.id] && model.entries.first?.rank == last.rank)
+}
+
+/// Saved is searched across its sections: a section without a match has no header, the
+/// header counts the rows under it, and the keyboard walks only what is shown.
+@MainActor @Test func searchFiltersSavedAcrossItsSections() async throws {
+    let model = try await searchModel()
+    let zurich = [try #require((model.news[.daily] ?? []).first { $0.item.title.hasPrefix("Café") }?.item),
+                  try #require((model.papers[.daily] ?? []).first { $0.title.hasPrefix("Zürich") })]
+    for item in zurich { await model.togglePin(item).value }
+    model.select(Tab.saved)
+    #expect(model.savedSections.count == 3)
+    model.search = "zurich"
+    #expect(model.lines.map(\.id) == ["header-News", zurich[0].id, "header-Papers", zurich[1].id])
+    #expect(model.savedSections.map(\.items.count) == [1, 1])
+    for id in [zurich[0].id, zurich[1].id, zurich[1].id] {
+        #expect(model.handle(key: .downArrow, characters: ""))
+        #expect(model.cursorID == id)
+    }
+}
+
+@MainActor @Test func noMatchIsOnePlainLine() async throws {
+    let model = try await searchModel()
+    for tab in AiNewsBar.Tab.allCases {
+        model.select(tab)
+        model.search = " qqzz "
+        #expect(model.lines.isEmpty && model.emptyText == "No matches for \"qqzz\".")
+    }
+    // A tab whose sources are off says that instead: it is why nothing is there.
+    await model.setEnabled(false, source: "github_trending")
+    model.select(Tab.github)
+    #expect(model.emptyText.hasPrefix("GitHub is off."))
+}
+
+/// `/` opens the search; while its field has the keyboard, every other key is the field's
+/// but up, down, return and escape. The field's focus gone, the shortcuts are back.
+@MainActor @Test func typingInTheSearchFieldTriggersNoShortcut() async throws {
+    let model = try await searchModel()
+    #expect(model.handle(key: .downArrow, characters: ""))
+    let cursor = try #require(model.cursorID)
+    let saved = model.savedIDs
+    func press(_ characters: String) -> Bool { model.handle(key: KeyEquivalent(characters.first!), characters: characters) }
+
+    #expect(press("/"))
+    #expect(model.search == "" && model.searchFocused)
+    for tab in AiNewsBar.Tab.allCases {
+        model.select(tab)
+        for key in ["p", "r", "d", "w", "m", "e", "c", "h", "1", "2", "3", "4", "/", " "] { #expect(!press(key), "\(key)") }
+        // The caret's keys.
+        #expect(!model.handle(key: .leftArrow, characters: "") && !model.handle(key: .rightArrow, characters: ""))
+        #expect(model.tab == tab)
+    }
+    #expect(model.savedIDs == saved && model.period == .weekly && model.savedKind == .saved)
+    #expect(!model.refreshing && model.expanded.isEmpty && model.search == "")
+
+    // Up and down still walk the rows.
+    model.select(Tab.news)
+    #expect(model.handle(key: .downArrow, characters: "") && model.cursorID == cursor)
+    // Clicked away: the text stays and the shortcuts work again.
+    model.searchFocused = false
+    #expect(press("d") && model.period == .daily && model.search == "")
+}
+
+/// Escape clears and closes the search, then folds, then clears the topic filter, then is
+/// the popover's. Closing the popover clears the search.
+@MainActor @Test func escapeClosesTheSearchFirst() async throws {
+    let model = try await searchModel()
+    model.select(Tab.papers)
+    await model.setTopics([.llm, .agents])
+    model.toggleExpanded(try #require(model.entries.first).id)
+    model.openSearch()
+    model.search = "a"
+    #expect(model.handle(key: .escape, characters: ""))
+    #expect(model.search == nil && !model.searchFocused && !model.expanded.isEmpty)
+    #expect(model.handle(key: .escape, characters: ""))
+    #expect(model.expanded.isEmpty && !model.topics.isEmpty)
+    #expect(model.handle(key: .escape, characters: ""))
+    try await until { model.topics.isEmpty }
+    #expect(!model.handle(key: .escape, characters: ""))
+
+    model.frozenTime = nil
+    model.opened()
+    model.openSearch()
+    model.search = "a"
+    model.closed()
+    #expect(model.search == nil && !model.searchFocused)
+}
+
+/// The popover's content in a window that is never put on screen.
+@MainActor private func offscreen(_ model: AppModel) -> (window: NSWindow, host: NSView) {
+    let host = NSHostingView(rootView: RootView().environmentObject(model))
+    host.frame = CGRect(origin: .zero, size: Layout.popover)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    return (window, host)
+}
+
+@MainActor private func textField(in view: NSView) -> NSTextField? {
+    (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(textField).first
+}
+
+@MainActor private func keyDown(_ characters: String, code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow, repeats: Bool = false) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                  context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: code))
+}
+
+/// One at a time: SwiftUI moves its focus between two windows of one process that both hold a
+/// focused field. The app has one such window.
+@MainActor @Suite(.serialized) struct SearchFieldTests {
+    /// Both ways a key reaches the model, with real key events and the real field: the app
+    /// delegate's monitor, which sees an event first, then the window, whose root view has
+    /// `onKeyPress`. Letters land in the field; the monitor takes up, down, return and escape
+    /// from it, and Command-F opens the search from anywhere.
+    @Test func keysInTheRealSearchFieldType() async throws {
+        _ = NSApplication.shared
+        let model = try await searchModel()
+        model.pose(tab: .news)
+        let (window, host) = offscreen(model)
+        func send(_ event: NSEvent) -> Bool {
+            if AppDelegate.takes(event, in: window, model) { return true }
+            window.sendEvent(event)
+            return false
+        }
+        #expect(textField(in: host) == nil)
+        #expect(send(try keyDown("f", .command, in: window)))
+        #expect(model.search == "" && model.searchFocused)
+        try await until { host.layoutSubtreeIfNeeded(); return textField(in: host) != nil }
+        let field = try #require(textField(in: host))
+        // It takes the keyboard by itself.
+        try await until { field.currentEditor() != nil && window.firstResponder is NSText }
+
+        let saved = model.savedIDs
+        for key in ["p", "r", "d", "w", "m", "e", "c", "h", "1", "4", "/", " ", "x"] { #expect(!send(try keyDown(key, in: window)), "\(key)") }
+        try await until { model.search == "prdwmech14/ x" }
+        #expect(model.savedIDs == saved && model.period == .weekly && model.tab == .news && !model.refreshing)
+
+        model.search = ""
+        #expect(send(try keyDown("\u{F701}", code: 125, .function, in: window)))
+        #expect(model.cursorID == model.entries.first?.id)
+        #expect(send(try keyDown("\u{1B}", code: 53, in: window)))
+        #expect(model.search == nil)
+        try await until { host.layoutSubtreeIfNeeded(); return textField(in: host) == nil }
+        // The field went without reopening the search, and the shortcuts are back.
+        #expect(model.search == nil && !model.searchFocused)
+        #expect(send(try keyDown("d", in: window)) || model.period == .daily)
+        #expect(model.period == .daily)
+    }
+
+    /// Walking far down the list scrolls to the row and leaves the field, scrolled away by
+    /// then, the keyboard: typing on must not become shortcuts.
+    @Test func theFieldKeepsTheKeyboardWhileTheListScrolls() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(demo: true)
+        model.frozenTime = 1000
+        await model.start()
+        model.pose(tab: .papers, period: .monthly)
+        let (window, host) = offscreen(model)
+        model.openSearch()
+        try await until { host.layoutSubtreeIfNeeded(); return textField(in: host)?.currentEditor() != nil }
+        #expect(model.handle(key: .upArrow, characters: "") && model.cursorID == model.entries.last?.id)
+        func scroll(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroll).first }
+        try await until { host.layoutSubtreeIfNeeded(); return (scroll(host)?.contentView.bounds.minY ?? 0) > Layout.popover.height }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(textField(in: host)?.currentEditor() != nil && window.firstResponder is NSText && model.searchFocused)
+    }
+}
+
+// MARK: Copy and the row menu
+
+/// C copies the url return opens, through the model's closure (never the real pasteboard),
+/// and says so for a moment. Nothing selected, or a url that is not a web url: nothing.
+@MainActor @Test func cCopiesTheSelectedRowsLink() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    _ = model.handle(key: KeyEquivalent("c"), characters: "c")
+    #expect(copied.isEmpty && model.notice == nil)
+
+    for tab in AiNewsBar.Tab.allCases {
+        model.select(tab)
+        #expect(model.handle(key: .downArrow, characters: ""))
+        #expect(model.handle(key: KeyEquivalent("c"), characters: "c"))
+        #expect(copied.last == model.entries.first?.item.url && model.notice == "Link copied")
+    }
+    #expect(copied.count == 4)
+    // Brief: it goes by itself, and only itself.
+    try await until { model.notice == nil }
+    model.copyLink(try #require(model.entries.first).item)
+    model.notice = "Exported a.md"
+    try await Task.sleep(for: .seconds(2.5))
+    #expect(model.notice == "Exported a.md")
+
+    copied = []
+    model.notice = nil
+    for bad in ["file:///Applications/Calculator.app", "x-myapp://run?cmd=1", "https://", ""] {
+        model.copyLink(Item(id: "x", kind: .news, source: "openai", title: "t", url: bad, publishedAt: .now))
+    }
+    #expect(copied.isEmpty && model.notice == nil)
+}
+
+/// Copy as Markdown is the text of the export, the story's other sources included.
+@MainActor @Test func copyAsMarkdownIsTheExportsText() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    let story = try #require((model.news[.monthly] ?? []).first { !$0.others.isEmpty })
+    await model.copyMarkdown(story.item).value
+    #expect(model.notice == "Copied as Markdown" && copied.count == 1)
+    let url = folder.appending(path: "a.md")
+    model.chooseFile = { _ in url }
+    await model.export(story.item).value
+    #expect(try String(contentsOf: url, encoding: .utf8) == copied.first)
+    #expect(copied.first?.contains("Other sources:") == true)
+
+    // Gone from the store: nothing is copied, and a notice says why.
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    try await #require(model.store).cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    await model.copyMarkdown(paper).value
+    #expect(copied.count == 1 && model.errorText?.hasPrefix("Could not copy this: it is no longer stored") == true)
+}
+
+/// The menu a right click on a row of the offscreen popover gives, by title.
+@MainActor private func rowMenu(_ model: AppModel, y: CGFloat) throws -> NSMenu? {
+    let (window, host) = offscreen(model)
+    let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 200, y: y), modifierFlags: [], timestamp: 0,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    return host.menu(for: event) ?? host.hitTest(event.locationInWindow)?.menu(for: event)
+}
+
+/// A right click on a row gives the row's menu, elsewhere the gear's. Only Saved exports.
+@MainActor @Test func aRowHasItsOwnMenu() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    func titles(_ menu: NSMenu?) -> [String] { (menu?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title) }
+    let always = ["Open", "Copy link", "Copy as Markdown"]
+
+    model.pose(tab: .papers)
+    let menu = try #require(try rowMenu(model, y: 400))
+    #expect(titles(menu) == always + ["Pin", "Hide"])
+    #expect(menu.items.last?.isEnabled == true)
+    menu.performActionForItem(at: 1)
+    #expect(copied.count == 1 && model.entries.contains { $0.item.url == copied.first })
+    model.pose(tab: .saved)
+    #expect(titles(try rowMenu(model, y: 400)) == always + ["Unpin", "Export as Markdown…"])
+    // A pinned row cannot be hidden: the item is there, disabled.
+    for entry in model.entries { await model.togglePin(entry.item).value }
+    model.pose(tab: .papers)
+    for entry in model.entries { await model.togglePin(entry.item).value }
+    let pinned = try #require(try rowMenu(model, y: 400))
+    #expect(titles(pinned) == always + ["Unpin", "Hide"] && pinned.items.last?.isEnabled == false)
+    // The header bar.
+    #expect(titles(try rowMenu(model, y: 620)).last == "Quit AiNews")
+}
+
+// MARK: Hide
+
+/// H hides the selected row on News, Papers and GitHub, the next row is selected, and the
+/// notice offers Undo. Not on Saved, not for a pinned row, and not again while H is held.
+@MainActor @Test(arguments: [AiNewsBar.Tab.news, .papers, .github]) func hHidesTheSelectedRow(tab: AiNewsBar.Tab) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    let h = KeyEquivalent("h")
+    model.select(tab)
+    for item in model.entries.prefix(3).map(\.item) where model.isSaved(item) { await model.togglePin(item).value }
+    let rows = model.entries.map(\.id)
+    #expect(rows.count > 3)
+    // No row selected: nothing to hide.
+    _ = model.handle(key: h, characters: "h")
+    model.cursorID = rows[1]
+    // A repeat of a held key hides nothing: the next row is selected after each.
+    _ = model.handle(key: h, characters: "h", repeats: true)
+    #expect(model.cursorID == rows[1])
+    #expect(model.handle(key: h, characters: "h"))
+    #expect(model.cursorID == rows[2])
+    try await until { model.notice == "Hidden" }
+    #expect(!model.entries.contains { $0.id == rows[1] } && model.hiddenCount == 1)
+    #expect(try await store.item(id: rows[1]) != nil)
+
+    // Undo brings it back where it was.
+    #expect(model.hiddenID == rows[1])
+    await model.undoHide().value
+    #expect(model.entries.map(\.id) == rows && model.notice == nil && model.hiddenID == nil && model.hiddenCount == 0)
+
+    // Pinned: H does nothing until it is unpinned.
+    let pinned = try #require(model.entries.first).item
+    await model.togglePin(pinned).value
+    model.cursorID = pinned.id
+    _ = model.handle(key: h, characters: "h")
+    await model.hide(pinned).value
+    #expect(model.hiddenCount == 0 && model.entries.contains { $0.id == pinned.id } && model.notice == nil)
+    model.select(Tab.saved)
+    #expect(model.handle(key: .downArrow, characters: ""))
+    #expect(!model.handle(key: h, characters: "h"))
+    #expect(try await store.hiddenCount() == 0)
+}
+
+/// From another source of an unfolded story, H hides the story: its row is what goes. Show
+/// all again (Settings) brings back everything. Another notice takes the Undo with it.
+@MainActor @Test func hidingAnotherSourceHidesTheStoryAndShowAllBringsItBack() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let rows = model.entries.map(\.id)
+    let story = try #require(model.entries.first { !$0.others.isEmpty && !model.isSaved($0.item) })
+    model.toggleExpanded(story.id)
+    model.cursorID = story.others[0].id
+    #expect(model.handle(key: KeyEquivalent("h"), characters: "h"))
+    try await until { model.hiddenCount == 1 }
+    #expect(!model.entries.contains { $0.id == story.id || story.others.map(\.id).contains($0.id) })
+    #expect(model.hiddenID == story.id)
+
+    model.notice = "Exported a.md"
+    #expect(model.hiddenID == nil)
+    model.select(Tab.papers)
+    await model.hide(try #require(model.entries.first { !model.isSaved($0.item) }).item).value
+    #expect(model.hiddenCount == 2)
+    await model.showHiddenAgain()
+    #expect(model.hiddenCount == 0 && model.notice == nil)
+    model.select(Tab.news)
+    #expect(model.entries.map(\.id) == rows)
+}
+
+/// The store no longer has the row (a cleanup removed it): as for a pin, a notice says so.
+@MainActor @Test func hidingARowTheStoreNoLongerHasSaysSo() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    try await #require(model.store).cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    await model.hide(paper).value
+    #expect(model.errorText?.hasPrefix("Could not hide this: it is no longer stored") == true && model.notice == nil)
 }
