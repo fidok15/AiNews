@@ -91,6 +91,12 @@ final class AppModel: ObservableObject {
     /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
     /// the right-click refresh shows `errorText` as its own failure.
     @Published var notice: String?
+    /// What the search field holds; nil while the search is closed. It narrows the lists in
+    /// memory: no store query, no request.
+    @Published var search: String? { didSet { if search == nil { searchFocused = false } } }
+    /// The search field has the keyboard, so keys type in it (`handle`). Set as it opens, not
+    /// when the focus arrives, so a key typed in between is no shortcut either.
+    @Published var searchFocused = false
     @Published private(set) var isOpen = false
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
@@ -295,7 +301,7 @@ final class AppModel: ObservableObject {
 
     // MARK: What is on screen
 
-    var stories: [Story] { news[period] ?? [] }
+    var stories: [Story] { (news[period] ?? []).filter { matches($0.item) } }
 
     /// The ranked list for Papers and GitHub.
     var ranked: [Item] {
@@ -306,24 +312,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Rows in keyboard order for the current tab.
+    /// What the arrows walk: the rows, and on News the other sources of an unfolded story.
     var cursorList: [Item] {
-        switch tab {
-        case .news:
-            stories.flatMap { row in
-                [row.item] + (expanded.contains(row.id) ? row.others : [])
-            }
-        case .papers, .github: ranked
-        case .saved: savedSections.flatMap(\.items)
-        }
+        entries.flatMap { [$0.item] + (tab == .news && expanded.contains($0.id) ? $0.others : []) }
+    }
+
+    /// The text searched for; empty shows every row.
+    var query: String { (search ?? "").trimmingCharacters(in: .whitespaces) }
+
+    /// Whether the search leaves a row: its title, a news row's source name or a repository's
+    /// description contains the text, case and diacritics ignored. Papers and repositories
+    /// show no source: all rows of a tab share one, so "face" would find every Hugging Face paper.
+    func matches(_ item: Item) -> Bool {
+        let text = query
+        let shown = [item.title, item.kind == .news ? Fmt.sourceName(item.source) : "", item.kind == .repo ? item.summary ?? "" : ""]
+        return text.isEmpty || shown.contains { $0.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     /// Saved in sections, in the order of the tabs; a kind with nothing saved has none.
-    /// With one kind picked (`savedKind`), only that kind's section.
+    /// With one kind picked (`savedKind`), only that kind's section; only what the search leaves.
     var savedSections: [(tab: Tab, items: [Item])] {
         [Tab.news, .papers, .github].compactMap { tab in
             guard savedKind == .saved || savedKind == tab else { return nil }
-            let items = saved.filter { $0.kind == tab.kind }
+            let items = saved.filter { $0.kind == tab.kind && matches($0) }
             return items.isEmpty ? nil : (tab, items)
         }
     }
@@ -582,6 +593,7 @@ final class AppModel: ObservableObject {
         isOpen = false
         developed = false
         notice = nil
+        search = nil
     }
 
     // MARK: Refresh
@@ -771,12 +783,19 @@ final class AppModel: ObservableObject {
 
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
-    /// Papers or GitHub and E exports the row, R refreshes, escape folds everything back, then
-    /// clears the topic filter.
-    func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
+    /// Papers or GitHub and E exports the row, R refreshes, / opens the search, escape closes
+    /// the search, then folds everything back, then clears the topic filter.
+    func handle(_ press: KeyPress) -> Bool {
+        // With a modifier it is not a shortcut of the list; the key monitor has Command-F.
+        press.modifiers.isDisjoint(with: [.command, .control, .option]) && handle(key: press.key, characters: press.characters)
+    }
 
     /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
+    /// Both ways in end here, so this is the one place that keeps typing apart from the
+    /// shortcuts: while the search field has the keyboard, every key is the field's but up,
+    /// down, return and escape.
     func handle(key: KeyEquivalent, characters: String) -> Bool {
+        if searchFocused, ![.upArrow, .downArrow, .return, .escape].contains(key) { return false }
         let current = cursorList.first { $0.id == cursorID }
         switch key {
         case .downArrow: moveCursor(1)
@@ -789,7 +808,9 @@ final class AppModel: ObservableObject {
             guard let entry = entries.first(where: { $0.id == cursorID }), entry.unfolds else { return false }
             toggleExpanded(entry.id)
         case .escape:
-            if !expanded.isEmpty {
+            if search != nil {
+                search = nil
+            } else if !expanded.isEmpty {
                 withAnimation(Motion.calm ? Motion.fade : Motion.unfold) { expanded = [] }
             } else if tab == .papers, !topics.isEmpty {
                 Task { await setTopics([]) }
@@ -802,6 +823,7 @@ final class AppModel: ObservableObject {
             case "p": if let current { togglePin(current) }
             case "e" where tab == .saved: if let current { export(current) }
             case "r": Task { await refresh() }
+            case "/": openSearch()
             case "d" where tab.hasPeriod: select(Period.daily)
             case "w" where tab.hasPeriod: select(Period.weekly)
             case "m" where tab.hasPeriod: select(Period.monthly)
@@ -813,6 +835,12 @@ final class AppModel: ObservableObject {
             }
         }
         return true
+    }
+
+    /// Shows the search field, with its text if it was open already, and gives it the keyboard.
+    func openSearch() {
+        search = search ?? ""
+        searchFocused = true
     }
 
     private func moveCursor(_ step: Int) {

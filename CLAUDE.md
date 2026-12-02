@@ -766,6 +766,16 @@ and Increase Contrast change that glass in the system, not in this code.
    with their other sources, 3 × 30 papers, 10 + 20 + 30 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
+   `/` or Command-F shows a search line above the rows (`SearchField`, a system
+   `TextField`; nothing while closed). `AppModel.search` (nil is closed) narrows what is
+   in memory, no query and no request: `AppModel.matches` looks for the text, case and
+   diacritics ignored, in the title, a news row's source name and a repository's
+   description. Papers and repositories are not matched by source: no row shows it and a
+   tab's rows share one, so "face" would find every Hugging Face paper. A row keeps its
+   rank in the full list, Saved keeps the sections that have a match (the header counts the
+   matches), and none reads `No matches for "x".`. A tab change keeps the text, closing the
+   popover clears it. The field sits outside the lazy stack, which drops what scrolls away:
+   it must keep the keyboard while the arrows walk far down.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
    source status, as plain text (rule 8); when sources failed, the count opens
    the same status list.
@@ -928,11 +938,16 @@ Rules:
   link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub and E exports the selected row, R refreshes,
-  escape folds everything back, then clears the topic filter, then closes.
+  `/` or Command-F searches, escape closes the search, then folds everything back, then
+  clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
-  popover; a key monitor in `App.swift` passes them to the same handler when
-  an AppKit control (a picker) holds the keyboard or nothing does, so a
-  focused picker does not keep the arrows. Space stays the control's.
+  popover; a key monitor in `App.swift` (`AppDelegate.takes`) passes them to the same
+  handler when an AppKit control (a picker) or the search field holds the keyboard or
+  nothing does, so a focused picker does not keep the arrows. Space stays the control's.
+  While the search field has the keyboard (`AppModel.searchFocused`, set as it opens) the
+  handler, where both ways end, takes only up, down, return and escape; every other key
+  types. Keys with Command, Control or Option are no shortcuts, except Command-F. The app
+  delegate sets a main menu that is never shown, only so Command-X, C, V and A work in the field.
   Rows and controls carry VoiceOver labels.
 - Look at the work, and know what each check can show. `--snapshot` renders
   offscreen and needs no screen recording permission, but Liquid Glass does
