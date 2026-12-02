@@ -1,5 +1,6 @@
 import AiNewsCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Entry point. `--demo` runs on a temporary, seeded database; `--snapshot <dir>` renders
 /// the main states to PNG and exits; `--stage [<dir>]` shows the real popover over a painted
@@ -63,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if CommandLine.arguments.contains("--inspect") { inspect() }
         }
         Task { announceUpdate() }
+        model.chooseFile = { [unowned self] in await chooseFile(named: $0) }
+        model.exportFailed = { [unowned self] in alertError("AiNews could not export") }
         model.openSettings = { [unowned self] in showSettings() }
         if Self.bundled { model.checkForAppUpdates = { [unowned self] in checkForUpdates() } }
     }
@@ -113,10 +116,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func refreshData() {
         Task {
             await model.refresh()
-            guard !popover.isShown, let text = model.errorText else { return }
-            model.errorText = nil
-            alert("AiNews could not refresh", text)
+            alertError("AiNews could not refresh")
         }
+    }
+
+    /// Shows the popover's error text as an alert when the popover is closed.
+    private func alertError(_ title: String) {
+        guard !popover.isShown, let text = model.errorText else { return }
+        model.errorText = nil
+        alert(title, text)
+    }
+
+    // MARK: - Export
+
+    private var savePanel: NSSavePanel?
+
+    /// The system save panel, in Downloads. A transient popover may or may not close by itself
+    /// when a panel opens (AppKit does not say), and it would float over the panel, so it is
+    /// closed first, as for Settings; the app activates so the panel comes to the front. Not
+    /// `runModal`, which would hold up the main actor, and a running refresh with it.
+    private func chooseFile(named name: String) async -> URL? {
+        if popover.isShown { popover.performClose(nil) }
+        NSApp.activate()
+        // One at a time: a held E key, or a panel left behind another window, comes back here.
+        if let savePanel {
+            savePanel.makeKeyAndOrderFront(nil)
+            return nil
+        }
+        let panel = NSSavePanel()
+        savePanel = panel
+        defer { savePanel = nil }
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.allowedContentTypes = [.markdown, .plainText]
+        panel.nameFieldStringValue = name
+        return await panel.begin() == .OK ? panel.url : nil
     }
 
     // MARK: - Settings

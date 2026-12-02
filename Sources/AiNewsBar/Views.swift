@@ -26,7 +26,7 @@ struct RootView: View {
             // Both bars carry plain text, which the hard style is for.
             .scrollEdgeEffectStyle(.hard, for: .vertical)
             .overlay(alignment: .bottom) {
-                if let text = model.errorText {
+                if let text = model.errorText ?? model.notice {
                     Notice(text: text).padding(.bottom, 28).transition(.opacity.combined(with: .offset(y: 8)))
                 }
             }
@@ -46,6 +46,7 @@ struct RootView: View {
             .onChange(of: model.isOpen, initial: true) { focused = model.isOpen }
             .contextMenu { StatusMenu() }
             .animation(Motion.fade, value: model.errorText)
+            .animation(Motion.fade, value: model.notice)
     }
 }
 
@@ -577,6 +578,36 @@ struct PinButton: View {
     }
 }
 
+/// Saves the item as a Markdown file; only on Saved.
+struct ExportButton: View {
+    let item: Item
+    #if DEBUG
+    /// The buttons that were made, by item, for the test. Not in a release build.
+    static var made: Set<String> = []
+    #endif
+
+    init(item: Item) {
+        self.item = item
+        #if DEBUG
+        Self.made.insert(item.id)
+        #endif
+    }
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Button { model.export(item) } label: {
+            Image(systemName: "square.and.arrow.down")
+                .font(Face.icon)
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .help("Export as Markdown")
+        .accessibilityLabel("Export as Markdown")
+    }
+}
+
 struct Row: View {
     let entry: Entry
     let last: Bool
@@ -618,6 +649,13 @@ struct Row: View {
                 if open { unfolded.transition(.opacity) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if model.tab == .saved {
+                // Beside the pin, not under the chevron, so the row does not grow; quiet like
+                // the chevron.
+                ExportButton(item: item)
+                    .opacity(hover || model.cursorID == item.id ? 1 : 0)
+                    .padding(.trailing, -8)
+            }
             VStack(spacing: 0) {
                 PinButton(item: item)
                 if entry.unfolds, item.kind != .repo {
@@ -672,6 +710,9 @@ struct Row: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.openURL(item) }
         .accessibilityAction(named: saved ? "Unpin" : "Pin") { model.togglePin(item) }
+        .accessibilityActions {
+            if model.tab == .saved { Button("Export as Markdown") { model.export(item) } }
+        }
     }
 
     private var unfoldLabel: String {
@@ -917,7 +958,7 @@ struct Footer: View {
 
 // MARK: Notice
 
-/// Says what went wrong and what to do about it.
+/// Says what went wrong and what to do about it, or that an export was written.
 struct Notice: View {
     let text: String
     @EnvironmentObject private var model: AppModel
@@ -926,7 +967,10 @@ struct Notice: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(text).font(Face.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Dismiss") { model.errorText = nil }
+            Button("Dismiss") {
+                // Only the one shown: an error covers the good news.
+                if model.errorText != nil { model.errorText = nil } else { model.notice = nil }
+            }
         }
         .padding(12)
         // A standard material, not glass: it lies on the popover's glass.

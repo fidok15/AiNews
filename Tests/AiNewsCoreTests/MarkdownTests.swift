@@ -89,3 +89,29 @@ private func markdown(_ item: Item, others: [Item] = [], off: Set<String> = []) 
         #expect(markdown(item(.news, "openai", "t", summary: text)).hasSuffix("\n\n" + escaped))
     }
 }
+
+/// A title is remote text: whatever is in it, the file name is one visible name in the folder
+/// the user picked, short enough for the file system.
+@Test(arguments: [
+    ("Plain title", "Plain title.md"),
+    ("owner/name", "owner-name.md"),
+    ("GPT-5.5: what's new", "GPT-5.5- what's new.md"),
+    ("../../etc/passwd", "-..-etc-passwd.md"),
+    ("a\u{0}b\u{1B}c\nd\te", "abc d e.md"),
+    ("safe\u{202E}dm.exe\u{2066}", "safedm.exe.md"),
+    (" . .hidden ", "hidden.md"),
+    ("", "AiNews item.md"),
+    (" ...\n", "AiNews item.md"),
+] as [(String, String)])
+func aTitleMakesASafeFileName(title: String, name: String) {
+    #expect(Markdown.fileName(title) == name)
+}
+
+/// At most 80 characters, and fewer when they take more than the 255 bytes a file name may have.
+@Test func aLongTitleIsCut() {
+    let long = String(repeating: "a", count: 79)
+    #expect(Markdown.fileName(long + "aaaa") == long + "a.md")
+    #expect(Markdown.fileName(long + " bcd") == long + ".md")
+    let name = Markdown.fileName(String(repeating: "👩‍👩‍👧‍👦", count: 100))
+    #expect(name.utf8.count <= 255 && name.hasPrefix("👩‍👩‍👧‍👦"))
+}
