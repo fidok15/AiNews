@@ -133,17 +133,19 @@ uses another database file.
 
 ## In the app
 
-- Keyboard: the arrows move through the list and between tabs, return opens a link, P pins,
-  space unfolds a row that has more to show (a paper's abstract, a story's summary and its
-  other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick All, News, Papers
-  and GitHub and E exports the selected row, R refreshes, / or Command-F searches, escape
-  closes the search, then folds rows back, then clears the topic filter, then closes. When a
-  switch has the keyboard focus (after Tab), space presses the switch instead; the other keys
-  still work.
+- Keyboard: the arrows move through the list and between tabs, return opens a link, C copies
+  it, P pins, space unfolds a row that has more to show (a paper's abstract, a story's
+  summary and its other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick
+  All, News, Papers and GitHub and E exports the selected row, R refreshes, / or Command-F
+  searches, escape closes the search, then folds rows back, then clears the topic filter,
+  then closes. When a switch has the keyboard focus (after Tab), space presses the switch
+  instead; the other keys still work.
 - Search narrows the list you are on (on Saved, every section) to rows with the text in the
   title, in a news row's source name or in a repository's description; capitals and accents
   do not matter. While you type, the up and down arrows and return still work on the list. It
   looks only through what the list shows, and the text stays when you change the tab.
+- A right click on a row has Open, Copy link, Copy as Markdown and Pin or Unpin, and on Saved
+  Export as Markdown.
 - On Saved, Export as Markdown (the arrow beside the pin, on the row under the pointer or the
   keyboard, or E) saves that item as a `.md` file, the same text `ainews export <id>` prints.
   The save panel starts in Downloads.

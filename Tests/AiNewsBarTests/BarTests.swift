@@ -1532,3 +1532,89 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
         #expect(textField(in: host)?.currentEditor() != nil && window.firstResponder is NSText && model.searchFocused)
     }
 }
+
+// MARK: Copy and the row menu
+
+/// C copies the url return opens, through the model's closure (never the real pasteboard),
+/// and says so for a moment. Nothing selected, or a url that is not a web url: nothing.
+@MainActor @Test func cCopiesTheSelectedRowsLink() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    _ = model.handle(key: KeyEquivalent("c"), characters: "c")
+    #expect(copied.isEmpty && model.notice == nil)
+
+    for tab in AiNewsBar.Tab.allCases {
+        model.select(tab)
+        #expect(model.handle(key: .downArrow, characters: ""))
+        #expect(model.handle(key: KeyEquivalent("c"), characters: "c"))
+        #expect(copied.last == model.entries.first?.item.url && model.notice == "Link copied")
+    }
+    #expect(copied.count == 4)
+    // Brief: it goes by itself, and only itself.
+    try await until { model.notice == nil }
+    model.copyLink(try #require(model.entries.first).item)
+    model.notice = "Exported a.md"
+    try await Task.sleep(for: .seconds(2.5))
+    #expect(model.notice == "Exported a.md")
+
+    copied = []
+    model.notice = nil
+    for bad in ["file:///Applications/Calculator.app", "x-myapp://run?cmd=1", "https://", ""] {
+        model.copyLink(Item(id: "x", kind: .news, source: "openai", title: "t", url: bad, publishedAt: .now))
+    }
+    #expect(copied.isEmpty && model.notice == nil)
+}
+
+/// Copy as Markdown is the text of the export, the story's other sources included.
+@MainActor @Test func copyAsMarkdownIsTheExportsText() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    let story = try #require((model.news[.monthly] ?? []).first { !$0.others.isEmpty })
+    await model.copyMarkdown(story.item).value
+    #expect(model.notice == "Copied as Markdown" && copied.count == 1)
+    let url = folder.appending(path: "a.md")
+    model.chooseFile = { _ in url }
+    await model.export(story.item).value
+    #expect(try String(contentsOf: url, encoding: .utf8) == copied.first)
+    #expect(copied.first?.contains("Other sources:") == true)
+
+    // Gone from the store: nothing is copied, and a notice says why.
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    try await #require(model.store).cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    await model.copyMarkdown(paper).value
+    #expect(copied.count == 1 && model.errorText?.hasPrefix("Could not copy this: it is no longer stored") == true)
+}
+
+/// The menu a right click on a row of the offscreen popover gives, by title.
+@MainActor private func rowMenu(_ model: AppModel, y: CGFloat) throws -> NSMenu? {
+    let (window, host) = offscreen(model)
+    let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 200, y: y), modifierFlags: [], timestamp: 0,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    return host.menu(for: event) ?? host.hitTest(event.locationInWindow)?.menu(for: event)
+}
+
+/// A right click on a row gives the row's menu, elsewhere the gear's. Only Saved exports.
+@MainActor @Test func aRowHasItsOwnMenu() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    func titles(_ menu: NSMenu?) -> [String] { (menu?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title) }
+    let always = ["Open", "Copy link", "Copy as Markdown"]
+
+    model.pose(tab: .papers)
+    let menu = try #require(try rowMenu(model, y: 400))
+    #expect(titles(menu) == always + ["Pin"])
+    menu.performActionForItem(at: 1)
+    #expect(copied.count == 1 && model.entries.contains { $0.item.url == copied.first })
+    model.pose(tab: .saved)
+    #expect(titles(try rowMenu(model, y: 400)) == always + ["Unpin", "Export as Markdown…"])
+    // The header bar.
+    #expect(titles(try rowMenu(model, y: 620)).last == "Quit AiNews")
+}

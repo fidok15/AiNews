@@ -86,6 +86,8 @@ final class AppModel: ObservableObject {
     /// and shows `errorText` after a failed export when the popover is closed.
     var chooseFile: (String) async -> URL? = { _ in nil }
     var exportFailed: () -> Void = {}
+    /// Set by the app delegate: puts text on the pasteboard.
+    var copy: (String) -> Void = { _ in }
     @Published private(set) var developed = false
     @Published var errorText: String?
     /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
@@ -753,12 +755,11 @@ final class AppModel: ObservableObject {
         return Task {
             var name: String?
             do {
-                guard let stored = try await store.item(id: item.id) else {
+                guard let (title, text) = try await markdown(item, store) else {
                     errorText = Self.notStored("export")
                     return await reload()
                 }
-                let text = Markdown.item(try await store.withOthers([stored])[0], off: try await store.disabledSources())
-                guard let url = await chooseFile(Markdown.fileName(stored.title)) else { return }
+                guard let url = await chooseFile(Markdown.fileName(title)) else { return }
                 name = url.lastPathComponent
                 // Not atomic: that writes a second file beside this one, and the panel gave
                 // access to this one only (Downloads is a protected folder).
@@ -773,6 +774,52 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The item read again from the store, with its story's other sources; nil when it is gone.
+    private func markdown(_ item: Item, _ store: Store) async throws -> (title: String, text: String)? {
+        guard let stored = try await store.item(id: item.id) else { return nil }
+        return (stored.title, Markdown.item(try await store.withOthers([stored])[0], off: try await store.disabledSources()))
+    }
+
+    // MARK: Copy
+
+    /// Copies the url return opens, under the same rule (`openWeb`).
+    func copyLink(_ item: Item) {
+        guard Canonical.isWebURL(item.url) else { return }
+        copy(item.url)
+        say("Link copied")
+    }
+
+    /// Copies what `export` writes.
+    @discardableResult
+    func copyMarkdown(_ item: Item) -> Task<Void, Never> {
+        guard let store else { return Task {} }
+        return Task {
+            do {
+                guard let (_, text) = try await markdown(item, store) else {
+                    errorText = Self.notStored("copy")
+                    return await reload()
+                }
+                copy(text)
+                say("Copied as Markdown")
+            } catch {
+                errorText = "Could not copy this (\(error)). Try again."
+            }
+        }
+    }
+
+    /// A notice that goes by itself after a moment, unless another one took its place.
+    private func say(_ text: String) {
+        notice = text
+        notices += 1
+        let shown = notices
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if shown == notices, notice == text { notice = nil }
+        }
+    }
+
+    private var notices = 0
+
     /// The window cleanup (another refresh, the CLI) removed the row while it was on screen.
     private static func notStored(_ verb: String) -> String {
         "Could not \(verb) this: it is no longer stored, because it left the "
@@ -781,7 +828,7 @@ final class AppModel: ObservableObject {
 
     // MARK: Keyboard
 
-    /// Arrow keys move through the list and between tabs, return opens the link, P pins,
+    /// Arrow keys move through the list and between tabs, return opens the link, C copies it, P pins,
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
     /// Papers or GitHub and E exports the row, R refreshes, / opens the search, escape closes
     /// the search, then folds everything back, then clears the topic filter.
@@ -821,6 +868,7 @@ final class AppModel: ObservableObject {
         default:
             switch characters {
             case "p": if let current { togglePin(current) }
+            case "c": if let current { copyLink(current) }
             case "e" where tab == .saved: if let current { export(current) }
             case "r": Task { await refresh() }
             case "/": openSearch()

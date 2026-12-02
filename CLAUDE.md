@@ -782,6 +782,13 @@ and Increase Contrast change that glass in the system, not in this code.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
 the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
+A right click on a row gives the row's own system menu in place of the gear's
+(`.contextMenu` on `Row`): Open, Copy link, Copy as Markdown (what the export writes),
+Pin or Unpin, and on Saved Export as Markdown…. Copy link (and C, for the selected row)
+copies the url return opens, only a web url (`AppModel.copyLink`). Text reaches the
+pasteboard only through the closure `AppModel.copy`, set in `App.swift`, so tests never
+touch the real one. "Link copied" and "Copied as Markdown" are notices that go by
+themselves after two seconds (`AppModel.say`). Copy link is also a VoiceOver action.
 A pin shows at once; when the store has no such row any more (a cleanup removed
 it while it was on screen), the pin is undone, the lists reload and a notice says so.
 
@@ -935,7 +942,7 @@ Rules:
   gliding).
 - Keyboard: arrows move through the list (in Saved across its sections, skipping
   the headers) and between tabs, return opens the
-  link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
+  link, C copies it, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub and E exports the selected row, R refreshes,
   `/` or Command-F searches, escape closes the search, then folds everything back, then

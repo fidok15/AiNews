@@ -73,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Task { announceUpdate() }
         model.chooseFile = { [unowned self] in await chooseFile(named: $0) }
         model.exportFailed = { [unowned self] in alertError("AiNews could not export") }
+        model.copy = {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString($0, forType: .string)
+        }
         model.openSettings = { [unowned self] in showSettings() }
         if Self.bundled { model.checkForAppUpdates = { [unowned self] in checkForUpdates() } }
     }

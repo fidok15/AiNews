@@ -738,11 +738,21 @@ struct Row: View {
         .animation(Motion.hover, value: hover)
         .animation(Motion.hover, value: model.cursorID == item.id)
         .animation(Motion.press, value: pressed)
+        // In place of the root view's menu. The system's menu, nothing drawn.
+        .contextMenu {
+            Button("Open") { model.openURL(item) }
+            Button("Copy link") { model.copyLink(item) }
+            Button("Copy as Markdown") { model.copyMarkdown(item) }
+            Divider()
+            Button(saved ? "Unpin" : "Pin") { model.togglePin(item) }
+            if model.tab == .saved { Button("Export as Markdown…") { model.export(item) } }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.openURL(item) }
         .accessibilityAction(named: saved ? "Unpin" : "Pin") { model.togglePin(item) }
         .accessibilityActions {
+            Button("Copy link") { model.copyLink(item) }
             if model.tab == .saved { Button("Export as Markdown") { model.export(item) } }
         }
     }
