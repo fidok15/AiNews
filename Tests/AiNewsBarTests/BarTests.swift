@@ -1188,3 +1188,112 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     #expect(model.backgroundInterval == 86_400)
     await model.setRefreshSettings(RefreshSettings(background: 0, onOpen: false, openAge: 900))
 }
+
+// MARK: Export from Saved
+
+/// A demo model on Saved, and a temporary folder to export into.
+@MainActor private func savedModel() async throws -> (AppModel, URL) {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.select(AiNewsBar.Tab.saved)
+    let folder = FileManager.default.temporaryDirectory.appending(path: "ainews-export-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return (model, folder)
+}
+
+/// The file is what `ainews export <id>` prints, the story's other sources included.
+@MainActor @Test func exportWritesTheStoryToTheChosenFile() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let story = try #require((model.news[.monthly] ?? []).first { !$0.others.isEmpty })
+    if !model.isSaved(story.item) { await model.togglePin(story.item).value }
+    let url = folder.appending(path: "my story.md")
+    var suggested: String?
+    model.chooseFile = { suggested = $0; return url }
+
+    await model.export(story.item).value
+    #expect(suggested == Markdown.fileName(story.item.title))
+    let stored = try #require(try await model.store?.item(id: story.id))
+    let text = try String(contentsOf: url, encoding: .utf8)
+    #expect(text == Markdown.item(Story(item: stored, others: story.others)))
+    #expect(text.contains("Other sources:"))
+    #expect(model.notice == "Exported my story.md")
+    // Good news is not an error: the right-click refresh shows `errorText` as its failure.
+    #expect(model.errorText == nil)
+}
+
+@MainActor @Test func aCancelledExportWritesNothing() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var asked = 0
+    model.chooseFile = { _ in asked += 1; return nil }
+    await model.export(try #require(model.saved.first)).value
+    #expect(asked == 1)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    #expect(model.notice == nil && model.errorText == nil)
+}
+
+@MainActor @Test func aFailedExportSaysSo() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var reported: String?
+    model.exportFailed = { reported = model.errorText }
+    model.chooseFile = { folder.appending(path: "missing/\($0)") }
+    await model.export(try #require(model.saved.first)).value
+    #expect(model.errorText?.hasPrefix("Could not write") == true)
+    // The app delegate hears of it with the text in place, for the alert.
+    #expect(reported == model.errorText && model.notice == nil)
+}
+
+/// As for a pin: the store no longer has the row, so the lists reload and a notice says so.
+@MainActor @Test func exportingARowTheStoreNoLongerHasSaysSo() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try #require(model.store)
+    let paper = try #require(model.saved.first { $0.kind == .paper })
+    try await store.setSaved(false, id: paper.id)
+    try await store.cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    var asked = 0
+    model.chooseFile = { _ in asked += 1; return nil }
+    await model.export(paper).value
+    #expect(asked == 0)
+    #expect(model.errorText?.hasPrefix("Could not export this: it is no longer stored") == true)
+    #expect(!model.saved.contains { $0.id == paper.id })
+}
+
+@MainActor @Test func eExportsTheSelectedRowOnSavedOnly() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var names: [String] = []
+    model.chooseFile = { names.append($0); return nil }
+    for tab in [AiNewsBar.Tab.news, .papers, .github] {
+        model.select(tab)
+        #expect(model.handle(key: .downArrow, characters: "") && model.cursorID != nil)
+        #expect(!model.handle(key: KeyEquivalent("e"), characters: "e"))
+    }
+    model.select(AiNewsBar.Tab.saved)
+    // No row selected: nothing to export.
+    _ = model.handle(key: KeyEquivalent("e"), characters: "e")
+    #expect(model.handle(key: .downArrow, characters: ""))
+    #expect(model.handle(key: KeyEquivalent("e"), characters: "e"))
+    try await until { !names.isEmpty }
+    #expect(names == [Markdown.fileName(try #require(model.entries.first).item.title)])
+}
+
+/// Only rows on Saved have the export button.
+@MainActor @Test(arguments: AiNewsBar.Tab.allCases) func onlySavedRowsHaveTheExportButton(tab: AiNewsBar.Tab) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: tab, period: .monthly)
+    Row.made = []
+    ExportButton.made = []
+    let host = NSHostingView(rootView: RootView().environmentObject(model))
+    host.frame = CGRect(origin: .zero, size: Layout.popover)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    #expect(!Row.made.isEmpty)
+    #expect(ExportButton.made.isEmpty == (tab != .saved))
+}

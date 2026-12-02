@@ -136,9 +136,12 @@ uses another database file.
 - Keyboard: the arrows move through the list and between tabs, return opens a link, P pins,
   space unfolds a row that has more to show (a paper's abstract, a story's summary and its
   other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick All, News, Papers
-  and GitHub, R refreshes, escape folds rows back, then clears the topic filter, then
-  closes. When a switch has the keyboard focus (after Tab), space presses the switch
-  instead; the other keys still work.
+  and GitHub and E exports the selected row, R refreshes, escape folds rows back, then clears
+  the topic filter, then closes. When a switch has the keyboard focus (after Tab), space
+  presses the switch instead; the other keys still work.
+- On Saved, Export as Markdown (the arrow beside the pin, on the row under the pointer or the
+  keyboard, or E) saves that item as a `.md` file, the same text `ainews export <id>` prints.
+  The save panel starts in Downloads.
 - The gear menu turns sources on and off: News as a whole, each of its groups (Companies,
   Labs, Media, Analysis, Community) and each source, then Papers and GitHub, which have one
   source each, and Repository ranking (GitHub Trending or Trendshift). Every entry says

@@ -190,11 +190,7 @@ do {
             FileHandle.standardError.write(Data("ainews: nothing saved\n".utf8))
             exit(0)
         }
-        // Read as the app does for a saved story's other sources.
-        let clusters = try await Dictionary(grouping: store.stories(Set(items.compactMap(\.clusterID)).sorted()), by: \.clusterID)
-        let stories = items.map { item in
-            Story(item: item, others: item.clusterID.flatMap { clusters[$0] }?.filter { $0.id != item.id } ?? [])
-        }
+        let stories = try await store.withOthers(items)
         let off = try await store.disabledSources()
         print(what == "saved" ? Markdown.saved(stories, off: off) : Markdown.item(stories[0], off: off))
     default:

@@ -18,8 +18,9 @@ extension Kind {
     public static let sections: [(kind: Kind, name: String)] = [(.news, "News"), (.paper, "Papers"), (.repo, "GitHub")]
 }
 
-/// Stored items as Markdown, for `ainews export`. Every field is remote text: it goes through
-/// `printable` and is escaped, so it can neither reach the terminal nor change the document.
+/// Stored items as Markdown, for `ainews export` and the app's Export as Markdown. Every
+/// field is remote text: it goes through `printable` and is escaped, so it can neither reach
+/// the terminal nor change the document.
 public enum Markdown {
     /// One item: title, url, facts, further links, summary and, for a story, its other
     /// sources. Only what exists. `off` are the sources that are off: a community among them
@@ -51,6 +52,18 @@ public enum Markdown {
             let items = stories.filter { $0.item.kind == kind }
             return items.isEmpty ? [] : ["# \(name)"] + items.map { item($0, off: off, heading: "##") }
         }.joined(separator: "\n\n")
+    }
+
+    /// A file name for a title, which is remote text: no path separator (`/`, and `:`, which
+    /// Finder shows as one), no control character or bidi override, not hidden by a leading
+    /// dot, at most 80 characters and short of the file system's 255 bytes.
+    public static func fileName(_ title: String) -> String {
+        let scalars = printable(title).unicodeScalars.map { $0 == "/" || $0 == ":" ? "-" : $0 }
+        let line = String(String.UnicodeScalarView(scalars)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var name = String(String(line.unicodeScalars.drop { $0 == "." || $0 == " " }).prefix(80))
+        while name.utf8.count > 240 { name.removeLast() }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return (name.isEmpty ? "AiNews item" : name) + ".md"
     }
 
     private static func facts(_ item: Item, off: Set<String>) -> [String] {

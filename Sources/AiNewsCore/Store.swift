@@ -376,6 +376,15 @@ public actor Store {
         )
     }
 
+    /// Items with the other sources of their stories, as `Markdown` exports them: what
+    /// the app shows under a saved row.
+    public func withOthers(_ items: [Item]) throws -> [Story] {
+        let clusters = Dictionary(grouping: try stories(Set(items.compactMap(\.clusterID)).sorted()), by: \.clusterID)
+        return items.map { item in
+            Story(item: item, others: item.clusterID.flatMap { clusters[$0] }?.filter { $0.id != item.id } ?? [])
+        }
+    }
+
     /// A row's story: its cluster, or the row itself when it is in none.
     private static let story = "COALESCE(cluster_id, id)"
 

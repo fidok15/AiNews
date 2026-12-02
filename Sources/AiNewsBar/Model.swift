@@ -82,8 +82,15 @@ final class AppModel: ObservableObject {
     /// outside a bundle, which cannot update itself).
     var openSettings: () -> Void = {}
     var checkForAppUpdates: (() -> Void)?
+    /// Set by the app delegate: asks where to save a file of this name (nil when cancelled),
+    /// and shows `errorText` after a failed export when the popover is closed.
+    var chooseFile: (String) async -> URL? = { _ in nil }
+    var exportFailed: () -> Void = {}
     @Published private(set) var developed = false
     @Published var errorText: String?
+    /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
+    /// the right-click refresh shows `errorText` as its own failure.
+    @Published var notice: String?
     @Published private(set) var isOpen = false
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
@@ -574,6 +581,7 @@ final class AppModel: ObservableObject {
         guard frozenTime == nil else { return }
         isOpen = false
         developed = false
+        notice = nil
     }
 
     // MARK: Refresh
@@ -713,8 +721,7 @@ final class AppModel: ObservableObject {
                 // No row to save: the window cleanup (another refresh, the CLI) removed it
                 // while it was on screen. Undo the pin by reading what is stored.
                 guard try await store.setSaved(pin, id: item.id) else {
-                    errorText = "Could not \(pin ? "pin" : "unpin") this: it is no longer stored, because it left the "
-                        + "\(Constants.windowDays) day window. The lists now show what is stored."
+                    errorText = Self.notStored(pin ? "pin" : "unpin")
                     return await reload()
                 }
             } catch {
@@ -724,12 +731,48 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Export
+
+    /// Asks where to write one item as Markdown and writes it there: what `ainews export <id>`
+    /// prints. Cancelling does nothing.
+    @discardableResult
+    func export(_ item: Item) -> Task<Void, Never> {
+        guard let store else { return Task {} }
+        return Task {
+            var name: String?
+            do {
+                guard let stored = try await store.item(id: item.id) else {
+                    errorText = Self.notStored("export")
+                    return await reload()
+                }
+                let text = Markdown.item(try await store.withOthers([stored])[0], off: try await store.disabledSources())
+                guard let url = await chooseFile(Markdown.fileName(stored.title)) else { return }
+                name = url.lastPathComponent
+                // Not atomic: that writes a second file beside this one, and the panel gave
+                // access to this one only (Downloads is a protected folder).
+                try Data(text.utf8).write(to: url)
+                notice = "Exported \(url.lastPathComponent)"
+            } catch {
+                errorText = name.map {
+                    "Could not write \($0) (\(error.localizedDescription)). Export it again and choose another folder."
+                } ?? "Could not export this (\(error)). Try again."
+                exportFailed()
+            }
+        }
+    }
+
+    /// The window cleanup (another refresh, the CLI) removed the row while it was on screen.
+    private static func notStored(_ verb: String) -> String {
+        "Could not \(verb) this: it is no longer stored, because it left the "
+            + "\(Constants.windowDays) day window. The lists now show what is stored."
+    }
+
     // MARK: Keyboard
 
     /// Arrow keys move through the list and between tabs, return opens the link, P pins,
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
-    /// Papers or GitHub, R refreshes, escape folds everything back, then clears the topic
-    /// filter.
+    /// Papers or GitHub and E exports the row, R refreshes, escape folds everything back, then
+    /// clears the topic filter.
     func handle(_ press: KeyPress) -> Bool { handle(key: press.key, characters: press.characters) }
 
     /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
@@ -757,6 +800,7 @@ final class AppModel: ObservableObject {
         default:
             switch characters {
             case "p": if let current { togglePin(current) }
+            case "e" where tab == .saved: if let current { export(current) }
             case "r": Task { await refresh() }
             case "d" where tab.hasPeriod: select(Period.daily)
             case "w" where tab.hasPeriod: select(Period.weekly)

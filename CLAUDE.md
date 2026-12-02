@@ -814,6 +814,18 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   `.saved` meaning All, `selectSaved`; not stored, All after a restart). All is the
   three sections; one kind is that kind's rows alone, without a header, and a kind with
   nothing saved says "No saved papers yet." (or news, repositories).
+  Only rows on Saved have `ExportButton`, "Export as Markdown" (`square.and.arrow.down`),
+  beside the pin and shown on hover or keyboard focus, the chevron's rule. It (and E) runs
+  `AppModel.export`: the item read again from the store with its story's other sources
+  (`Store.withOthers`, also the CLI's), as `Markdown.item`, written where the system save
+  panel says (Downloads first, the name from `Markdown.fileName`). The panel, not a silent
+  write: the app is signed ad hoc, so writing to Downloads itself would ask for folder
+  access again after every update. The panel is behind a closure (`AppModel.chooseFile`),
+  set in `App.swift`, which closes the popover first, as for Settings, and shows one panel
+  at a time without `runModal`. "Exported <file name>" is `AppModel.notice`, in the error's
+  place from the next time the popover opens until it closes; a failed write is
+  `errorText`, an alert when the popover is closed. A row the store no longer has is
+  handled as for a pin.
 - Unfolding in place replaces the detail sheet: the chevron under the pin
   (shown on hover, keyboard focus or when open), "N sources", or space. It
   shows a paper's abstract, a story's summary and its other sources.
@@ -915,7 +927,7 @@ Rules:
   the headers) and between tabs, return opens the
   link, P pins, space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
-  and 4 pick All, News, Papers and GitHub, R refreshes,
+  and 4 pick All, News, Papers and GitHub and E exports the selected row, R refreshes,
   escape folds everything back, then clears the topic filter, then closes.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
   popover; a key monitor in `App.swift` passes them to the same handler when
