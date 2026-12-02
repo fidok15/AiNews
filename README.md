@@ -134,7 +134,7 @@ uses another database file.
 ## In the app
 
 - Keyboard: the arrows move through the list and between tabs, return opens a link, C copies
-  it, P pins, space unfolds a row that has more to show (a paper's abstract, a story's
+  it, P pins, H hides it (not on Saved), space unfolds a row that has more to show (a paper's abstract, a story's
   summary and its other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick
   All, News, Papers and GitHub and E exports the selected row, R refreshes, / or Command-F
   searches, escape closes the search, then folds rows back, then clears the topic filter,
@@ -144,8 +144,11 @@ uses another database file.
   title, in a news row's source name or in a repository's description; capitals and accents
   do not matter. While you type, the up and down arrows and return still work on the list. It
   looks only through what the list shows, and the text stays when you change the tab.
-- A right click on a row has Open, Copy link, Copy as Markdown and Pin or Unpin, and on Saved
-  Export as Markdown.
+- A right click on a row has Open, Copy link, Copy as Markdown, Pin or Unpin and Hide, and on
+  Saved Export as Markdown in place of Hide.
+- Hide (or H) takes a story with all its sources, a paper or a repository out of its list for
+  good, in the app and in `ainews list`; the next one moves up. Undo is in the notice, and
+  Settings has Show all again. A pinned item cannot be hidden; unpin it first.
 - On Saved, Export as Markdown (the arrow beside the pin, on the row under the pointer or the
   keyboard, or E) saves that item as a `.md` file, the same text `ainews export <id>` prints.
   The save panel starts in Downloads.
@@ -161,8 +164,8 @@ uses another database file.
   for app updates (the app itself, only for the installed app), Settings (Command-comma)
   and Quit AiNews.
 - Settings is a window in five parts. General: Launch at login and Check for app updates
-  (both only for the installed app), the version, and where the database is, with Show in
-  Finder. Appearance: the theme (System, Light or Dark), the popover background (Regular
+  (both only for the installed app), the version, where the database is, with Show in
+  Finder, and how many items are hidden, with Show all again. Appearance: the theme (System, Light or Dark), the popover background (Regular
   Liquid Glass, or Solid, which Reduce Transparency always forces) and the accent colour of
   the selected period, pinned pins and the keyboard outline. Refresh: automatically or only
   when you click Refresh, how often in the background, and whether opening the popover

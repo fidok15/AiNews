@@ -745,6 +745,7 @@ struct Row: View {
             Button("Copy as Markdown") { model.copyMarkdown(item) }
             Divider()
             Button(saved ? "Unpin" : "Pin") { model.togglePin(item) }
+            if model.tab != .saved { Button("Hide") { model.hide(item) }.disabled(saved) }
             if model.tab == .saved { Button("Export as Markdown…") { model.export(item) } }
         }
         .accessibilityElement(children: .combine)
@@ -753,6 +754,7 @@ struct Row: View {
         .accessibilityAction(named: saved ? "Unpin" : "Pin") { model.togglePin(item) }
         .accessibilityActions {
             Button("Copy link") { model.copyLink(item) }
+            if model.tab != .saved, !saved { Button("Hide") { model.hide(item) } }
             if model.tab == .saved { Button("Export as Markdown") { model.export(item) } }
         }
     }
@@ -1000,7 +1002,7 @@ struct Footer: View {
 
 // MARK: Notice
 
-/// Says what went wrong and what to do about it, or that an export was written.
+/// Says what went wrong and what to do about it, or what was done, with Undo after hiding.
 struct Notice: View {
     let text: String
     @EnvironmentObject private var model: AppModel
@@ -1009,6 +1011,7 @@ struct Notice: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(text).font(Face.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if model.errorText == nil, model.hiddenID != nil { Button("Undo") { model.undoHide() } }
             Button("Dismiss") {
                 // Only the one shown: an error covers the good news.
                 if model.errorText != nil { model.errorText = nil } else { model.notice = nil }

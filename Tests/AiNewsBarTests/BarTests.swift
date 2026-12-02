@@ -1610,11 +1610,99 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
 
     model.pose(tab: .papers)
     let menu = try #require(try rowMenu(model, y: 400))
-    #expect(titles(menu) == always + ["Pin"])
+    #expect(titles(menu) == always + ["Pin", "Hide"])
+    #expect(menu.items.last?.isEnabled == true)
     menu.performActionForItem(at: 1)
     #expect(copied.count == 1 && model.entries.contains { $0.item.url == copied.first })
     model.pose(tab: .saved)
     #expect(titles(try rowMenu(model, y: 400)) == always + ["Unpin", "Export as Markdown…"])
+    // A pinned row cannot be hidden: the item is there, disabled.
+    for entry in model.entries { await model.togglePin(entry.item).value }
+    model.pose(tab: .papers)
+    for entry in model.entries { await model.togglePin(entry.item).value }
+    let pinned = try #require(try rowMenu(model, y: 400))
+    #expect(titles(pinned) == always + ["Unpin", "Hide"] && pinned.items.last?.isEnabled == false)
     // The header bar.
     #expect(titles(try rowMenu(model, y: 620)).last == "Quit AiNews")
+}
+
+// MARK: Hide
+
+/// H hides the selected row on News, Papers and GitHub, the next row is selected, and the
+/// notice offers Undo. Not on Saved, not for a pinned row, and not again while H is held.
+@MainActor @Test(arguments: [AiNewsBar.Tab.news, .papers, .github]) func hHidesTheSelectedRow(tab: AiNewsBar.Tab) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let store = try #require(model.store)
+    let h = KeyEquivalent("h")
+    model.select(tab)
+    for item in model.entries.prefix(3).map(\.item) where model.isSaved(item) { await model.togglePin(item).value }
+    let rows = model.entries.map(\.id)
+    #expect(rows.count > 3)
+    // No row selected: nothing to hide.
+    _ = model.handle(key: h, characters: "h")
+    model.cursorID = rows[1]
+    // A repeat of a held key hides nothing: the next row is selected after each.
+    _ = model.handle(key: h, characters: "h", repeats: true)
+    #expect(model.cursorID == rows[1])
+    #expect(model.handle(key: h, characters: "h"))
+    #expect(model.cursorID == rows[2])
+    try await until { model.notice == "Hidden" }
+    #expect(!model.entries.contains { $0.id == rows[1] } && model.hiddenCount == 1)
+    #expect(try await store.item(id: rows[1]) != nil)
+
+    // Undo brings it back where it was.
+    #expect(model.hiddenID == rows[1])
+    await model.undoHide().value
+    #expect(model.entries.map(\.id) == rows && model.notice == nil && model.hiddenID == nil && model.hiddenCount == 0)
+
+    // Pinned: H does nothing until it is unpinned.
+    let pinned = try #require(model.entries.first).item
+    await model.togglePin(pinned).value
+    model.cursorID = pinned.id
+    _ = model.handle(key: h, characters: "h")
+    await model.hide(pinned).value
+    #expect(model.hiddenCount == 0 && model.entries.contains { $0.id == pinned.id } && model.notice == nil)
+    model.select(Tab.saved)
+    #expect(model.handle(key: .downArrow, characters: ""))
+    #expect(!model.handle(key: h, characters: "h"))
+    #expect(try await store.hiddenCount() == 0)
+}
+
+/// From another source of an unfolded story, H hides the story: its row is what goes. Show
+/// all again (Settings) brings back everything. Another notice takes the Undo with it.
+@MainActor @Test func hidingAnotherSourceHidesTheStoryAndShowAllBringsItBack() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let rows = model.entries.map(\.id)
+    let story = try #require(model.entries.first { !$0.others.isEmpty && !model.isSaved($0.item) })
+    model.toggleExpanded(story.id)
+    model.cursorID = story.others[0].id
+    #expect(model.handle(key: KeyEquivalent("h"), characters: "h"))
+    try await until { model.hiddenCount == 1 }
+    #expect(!model.entries.contains { $0.id == story.id || story.others.map(\.id).contains($0.id) })
+    #expect(model.hiddenID == story.id)
+
+    model.notice = "Exported a.md"
+    #expect(model.hiddenID == nil)
+    model.select(Tab.papers)
+    await model.hide(try #require(model.entries.first { !model.isSaved($0.item) }).item).value
+    #expect(model.hiddenCount == 2)
+    await model.showHiddenAgain()
+    #expect(model.hiddenCount == 0 && model.notice == nil)
+    model.select(Tab.news)
+    #expect(model.entries.map(\.id) == rows)
+}
+
+/// The store no longer has the row (a cleanup removed it): as for a pin, a notice says so.
+@MainActor @Test func hidingARowTheStoreNoLongerHasSaysSo() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    let paper = try #require((model.papers[.monthly] ?? []).first { !model.isSaved($0) })
+    try await #require(model.store).cleanup(now: Date().addingTimeInterval(90 * 86_400))
+    await model.hide(paper).value
+    #expect(model.errorText?.hasPrefix("Could not hide this: it is no longer stored") == true && model.notice == nil)
 }

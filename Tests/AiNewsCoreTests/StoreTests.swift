@@ -647,3 +647,85 @@ private func community(points: Int, comments: Int) -> Item {
     try await store.run("DELETE FROM settings WHERE key IN ('theme', 'glass', 'accent')")
     #expect(try await store.appearance() == .defaults)
 }
+
+// MARK: Hidden items
+
+private func repo(_ name: String, fetched: Double = 0, gained: Int, saved: Bool = false) -> Item {
+    let url = "https://github.com/\(name)"
+    return Item(id: Item.makeID(canonicalKey: url), kind: .repo, source: "github_trending", title: name, url: url,
+                publishedAt: now, score: 10, extra: ["stars_weekly": String(gained)], fetchedAt: now.addingTimeInterval(fetched), saved: saved)
+}
+
+/// Hidden items leave Papers and Repos before the limit, so the lists refill. Nothing is
+/// deleted, undo brings one back and show all brings back the rest.
+@Test func hiddenPapersAndReposLeaveTheListsWhichRefill() async throws {
+    try await withStore { store in
+        let papers = (1...32).map { paper("p\($0)", daysAgo: 1, score: 1000 - $0) }
+        let repos = (1...22).map { repo("o/r\($0)", gained: 100 - $0) }
+        try await store.upsert(papers + repos)
+        #expect(try await store.papers(period: .weekly, now: now).map(\.id) == papers.prefix(30).map(\.id))
+        for id in [papers[0].id, papers[4].id, repos[1].id] { #expect(try await store.hide(id: id)) }
+
+        let left = papers.map(\.id).filter { $0 != papers[0].id && $0 != papers[4].id }
+        #expect(try await store.papers(period: .weekly, now: now).map(\.id) == left)
+        #expect(try await store.papers(period: .daily, now: now).map(\.id) == left)
+        #expect(try await store.repos(period: .weekly, now: now).map(\.id) == (repos.prefix(1) + repos.dropFirst(2).prefix(19)).map(\.id))
+        #expect(try await store.hiddenCount() == 3)
+        #expect(try await store.item(id: papers[0].id) != nil)
+        #expect(try await store.trending().count == 22)
+
+        try await store.unhide(id: papers[4].id)
+        #expect(try await store.papers(period: .weekly, now: now).map(\.id) == papers.dropFirst().prefix(30).map(\.id))
+        try await store.unhideAll()
+        #expect(try await store.hiddenCount() == 0)
+        #expect(try await store.papers(period: .weekly, now: now).map(\.id) == papers.prefix(30).map(\.id))
+        #expect(try await store.repos(period: .weekly, now: now).map(\.id) == repos.prefix(20).map(\.id))
+    }
+}
+
+/// A saved item cannot be hidden, and neither can one that is not stored. Hidden, then
+/// saved (`ainews save`): it is in Saved, which leaves nothing out.
+@Test func aSavedItemCannotBeHidden() async throws {
+    try await withStore { store in
+        try await store.upsert([item("s", saved: true), item("t")])
+        #expect(try await !store.hide(id: item("s").id))
+        #expect(try await !store.hide(id: "missing"))
+        #expect(try await store.hiddenCount() == 0)
+        #expect(try await store.hide(id: item("t").id))
+        try await store.setSaved(true, id: item("t").id)
+        #expect(Set(try await store.saved().map(\.id)) == [item("s").id, item("t").id])
+    }
+}
+
+/// A repository that leaves trending loses its row; when it returns it is still hidden.
+@Test func aHiddenRepositoryStaysHiddenInANewerSnapshot() async throws {
+    try await withStore { store in
+        try await store.upsert([repo("o/a", gained: 9), repo("o/b", gained: 5)])
+        #expect(try await store.hide(id: repo("o/a", gained: 0).id))
+        try await store.upsert([repo("o/b", fetched: 3600, gained: 5)])
+        try await store.cleanup(now: now)
+        #expect(try await store.item(id: repo("o/a", gained: 0).id) == nil)
+        try await store.upsert([repo("o/a", fetched: 7200, gained: 50), repo("o/b", fetched: 7200, gained: 5)])
+        try await store.cleanup(now: now)
+        #expect(try await store.repos(period: .weekly, now: now).map(\.title) == ["o/b"])
+        #expect(try await store.hiddenCount() == 1)
+    }
+}
+
+/// A database made before the table gets it on open, with every row kept.
+@Test func theHiddenItemsTableIsAddedToAnOldDatabaseWithRows() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    try await store.upsert([item("p", saved: true), item("q")])
+    let before = try await store.items(since: .distantPast)
+    try await store.run("DROP TABLE hidden_items")
+    store = try Store(path: path)
+    #expect(try await store.items(since: .distantPast) == before)
+    #expect(try await store.hiddenCount() == 0)
+    #expect(try await store.hide(id: item("q").id))
+    // Kept across a restart.
+    store = try Store(path: path)
+    #expect(try await store.papers(period: .weekly, now: now).map(\.id) == [item("p").id])
+}

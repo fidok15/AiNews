@@ -36,6 +36,10 @@ struct SettingsView: View {
                         }
                     }
                 }
+                LabeledContent("Hidden items: \(model.hiddenCount)") {
+                    Button("Show all again") { Task { await model.showHiddenAgain() } }
+                        .disabled(model.hiddenCount == 0)
+                }
             }
             Section("Appearance") {
                 Picker("Theme", selection: model.appearanceSetting(\.scheme)) {

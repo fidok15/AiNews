@@ -92,7 +92,11 @@ final class AppModel: ObservableObject {
     @Published var errorText: String?
     /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
     /// the right-click refresh shows `errorText` as its own failure.
-    @Published var notice: String?
+    @Published var notice: String? { didSet { hiddenID = nil } }
+    /// What the notice "Hidden" is about, for its Undo; any other notice takes it away.
+    private(set) var hiddenID: String?
+    /// How many items (a story is one) the user hid, for Settings.
+    @Published private(set) var hiddenCount = 0
     /// What the search field holds; nil while the search is closed. It narrows the lists in
     /// memory: no store query, no request.
     @Published var search: String? { didSet { if search == nil { searchFocused = false } } }
@@ -270,6 +274,7 @@ final class AppModel: ObservableObject {
             // The repository ranking that is not chosen is not a source here: no line, no status.
             let off = try await store.inactiveSources()
             let ranking = try await store.repoRanking()
+            let hidden = try await store.hiddenCount()
             var lines: [SourceLine] = []
             for adapter in Adapters.all where adapter.source != ranking.other.source {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
@@ -288,6 +293,7 @@ final class AppModel: ObservableObject {
                 self.repos = repos
                 self.news = news
                 repoRanking = ranking
+                hiddenCount = hidden
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
                 sources = lines
@@ -745,6 +751,55 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Hide
+
+    /// Hides an item for good (`Store.hide`), a story as a whole, also from one of its other
+    /// sources. A pinned one is not hidden. The next row is selected when this one was.
+    @discardableResult
+    func hide(_ item: Item) -> Task<Void, Never> {
+        let rows = entries
+        let index = rows.firstIndex { $0.id == item.id || $0.others.contains { $0.id == item.id } }
+        let row = index.map { rows[$0].item } ?? item
+        guard let store, !isSaved(item), !isSaved(row) else { return Task {} }
+        if let index, cursorID == item.id {
+            cursorID = (rows.dropFirst(index + 1).first ?? rows.prefix(index).last)?.id
+        }
+        return Task {
+            do {
+                let hidden = try await store.hide(id: row.id)
+                // Not hidden: the row is gone, or was pinned meanwhile (the CLI), which the reload shows.
+                if !hidden, try await store.item(id: row.id) == nil { errorText = Self.notStored("hide") }
+                await reload()
+                guard hidden else { return }
+                notice = "Hidden"
+                hiddenID = row.id
+            } catch {
+                errorText = "Could not hide this (\(error)). Try again."
+            }
+        }
+    }
+
+    /// The notice's Undo.
+    @discardableResult
+    func undoHide() -> Task<Void, Never> {
+        guard let id = hiddenID else { return Task {} }
+        return Task { await unhide { try await $0.unhide(id: id) } }
+    }
+
+    /// Settings: everything hidden is back.
+    func showHiddenAgain() async { await unhide { try await $0.unhideAll() } }
+
+    private func unhide(_ change: (Store) async throws -> Void) async {
+        guard let store else { return }
+        do {
+            try await change(store)
+            if hiddenID != nil { notice = nil }
+        } catch {
+            errorText = "Could not show this again (\(error)). Try again."
+        }
+        await reload()
+    }
+
     // MARK: Export
 
     /// Asks where to write one item as Markdown and writes it there: what `ainews export <id>`
@@ -829,19 +884,22 @@ final class AppModel: ObservableObject {
     // MARK: Keyboard
 
     /// Arrow keys move through the list and between tabs, return opens the link, C copies it, P pins,
+    /// H hides (not on Saved),
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
     /// Papers or GitHub and E exports the row, R refreshes, / opens the search, escape closes
     /// the search, then folds everything back, then clears the topic filter.
     func handle(_ press: KeyPress) -> Bool {
         // With a modifier it is not a shortcut of the list; the key monitor has Command-F.
-        press.modifiers.isDisjoint(with: [.command, .control, .option]) && handle(key: press.key, characters: press.characters)
+        press.modifiers.isDisjoint(with: [.command, .control, .option])
+            && handle(key: press.key, characters: press.characters, repeats: press.phase == .repeat)
     }
 
     /// The same keys by value, for the app delegate's key monitor, which has no `KeyPress`.
     /// Both ways in end here, so this is the one place that keeps typing apart from the
     /// shortcuts: while the search field has the keyboard, every key is the field's but up,
     /// down, return and escape.
-    func handle(key: KeyEquivalent, characters: String) -> Bool {
+    /// `repeats` is a key held down: H selects the next row, so it must not hide that one too.
+    func handle(key: KeyEquivalent, characters: String, repeats: Bool = false) -> Bool {
         if searchFocused, ![.upArrow, .downArrow, .return, .escape].contains(key) { return false }
         let current = cursorList.first { $0.id == cursorID }
         switch key {
@@ -869,6 +927,7 @@ final class AppModel: ObservableObject {
             switch characters {
             case "p": if let current { togglePin(current) }
             case "c": if let current { copyLink(current) }
+            case "h" where tab != .saved: if let current, !repeats { hide(current) }
             case "e" where tab == .saved: if let current { export(current) }
             case "r": Task { await refresh() }
             case "/": openSearch()

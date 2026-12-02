@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard responder is NSControl || responder is NSText || responder === window,
               (responder as? NSTextView)?.hasMarkedText() != true,
               modifiers.isDisjoint(with: [.command, .control, .option]), character != " " else { return false }
-        return model.handle(key: KeyEquivalent(character), characters: String(character))
+        return model.handle(key: KeyEquivalent(character), characters: String(character), repeats: event.isARepeat)
     }
 
     /// A right click (or control-click) opens the menu (`menu`); a left click the popover.
