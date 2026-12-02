@@ -109,6 +109,8 @@ ainews list repos [period]     at most 10, 20 or 30 trending repositories, in th
 ainews list saved              everything you pinned, by kind
 ainews save <id>               pin an item (ids are in the lists)
 ainews unsave <id>             unpin an item
+ainews export <id>             print an item as Markdown
+ainews export saved            print everything you pinned as one Markdown document
 ainews update                  install the newest release
 ainews install                 copy this AiNews.app to ~/Applications and link ainews
 ainews version                 print the version
@@ -118,6 +120,9 @@ ainews help                    print the help
 A period is `daily`, `weekly` (the default) or `monthly`. `ainews help` lists the labels and
 the database file. Each list entry starts with the item's id, its date and its source, then
 the title, a paper's topics, the link and any Hacker News or Lobsters discussion.
+
+`ainews export` prints to the terminal; to keep a file, redirect it:
+`ainews export saved > saved.md`.
 
 `ainews refresh` fetches only the sources turned on in the app, and of GitHub trending and
 Trendshift only the ranking chosen there. While it runs it names each source as it finishes

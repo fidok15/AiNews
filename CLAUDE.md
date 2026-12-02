@@ -28,7 +28,9 @@ both built. The visual direction is Apple's Liquid Glass, see "UI design".
     `ainews list papers|news|repos [daily|weekly|monthly]` (default weekly),
     `ainews list papers [period] [label]` (a label key such as `audio`),
     `ainews list saved` (in the app's three sections, each headed with its count),
-    `ainews save <id>`, `ainews unsave <id>`). `ainews refresh`
+    `ainews save <id>`, `ainews unsave <id>`, `ainews export <id>|saved`: Markdown on
+    stdout, any stored item or everything saved in the same sections, formatted by the
+    pure `Markdown` in `AiNewsCore`, which escapes every remote field). `ainews refresh`
     skips the sources turned off in the app and lists them as off, and requests only
     the repository ranking chosen in the app (`RepoRanking`); while it runs it
     names each source as it finishes on stderr, so stdout stays the summary.

@@ -25,6 +25,8 @@ let help = """
       list saved              everything you pinned, by kind
       save <id>               pin an item (ids are in the lists)
       unsave <id>             unpin an item
+      export <id>             print an item as Markdown
+      export saved            print everything you pinned as one Markdown document
       update                  install the newest release
       install                 copy this AiNews.app to ~/Applications and link ainews
       version                 print the version
@@ -68,6 +70,10 @@ func show(_ items: [Item], store: Store, period: Period? = nil) async throws {
         print("    \(printable(item.url))")
         discussionLines(item, off: off).forEach { print($0) }
     }
+}
+
+func unknown(_ id: String) -> Never {
+    fail("ainews: no item with id \(id). The ids are the first column of ainews list.")
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -164,7 +170,7 @@ do {
         let saved = try await store.saved()
         if saved.isEmpty { print("nothing here") }
         var first = true
-        for (kind, name) in [(Kind.news, "News"), (.paper, "Papers"), (.repo, "GitHub")] {
+        for (kind, name) in Kind.sections {
             let items = saved.filter { $0.kind == kind }
             guard !items.isEmpty else { continue }
             print("\(first ? "" : "\n")\(name) (\(items.count))")
@@ -174,9 +180,23 @@ do {
     case ("save", let id?, 2), ("unsave", let id?, 2):
         let saved = args[0] == "save"
         guard try await store.setSaved(saved, id: id) else {
-            fail("ainews: no item with id \(id). The ids are the first column of ainews list.")
+            unknown(id)
         }
         print("\(saved ? "saved" : "unsaved") \(id)")
+    case ("export", let what?, 2):
+        let items = what == "saved" ? try await store.saved() : try await [store.item(id: what)].compactMap { $0 }
+        if items.isEmpty {
+            guard what == "saved" else { unknown(what) }
+            FileHandle.standardError.write(Data("ainews: nothing saved\n".utf8))
+            exit(0)
+        }
+        // Read as the app does for a saved story's other sources.
+        let clusters = try await Dictionary(grouping: store.stories(Set(items.compactMap(\.clusterID)).sorted()), by: \.clusterID)
+        let stories = items.map { item in
+            Story(item: item, others: item.clusterID.flatMap { clusters[$0] }?.filter { $0.id != item.id } ?? [])
+        }
+        let off = try await store.disabledSources()
+        print(what == "saved" ? Markdown.saved(stories, off: off) : Markdown.item(stories[0], off: off))
     default:
         usage("unknown command: \(args.joined(separator: " "))")
     }

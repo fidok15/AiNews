@@ -220,6 +220,7 @@ private func steps(
     #expect(AppControl.Command(["update"]) == .update)
     #expect(AppControl.Command(["install"]) == .install)
     #expect(AppControl.Command(["list", "saved"]) == nil)
+    #expect(AppControl.Command(["export", "saved"]) == nil)
 }
 
 @Test func remoteTextLosesTerminalControls() {
@@ -280,5 +281,51 @@ private func steps(
         ])
         #expect(discussionLines(item, off: ["hackernews"]) == ["    Lobsters: https://lobste.rs/s/xyz"])
         #expect(discussionLines(item, off: ["lobsters"]).count == 1)
+    }
+}
+
+private final class Here {}
+
+/// Runs the built `ainews` on a database of its own.
+private func runCLI(_ arguments: [String], database: URL) throws -> (out: String, err: String, status: Int32) {
+    let process = Process()
+    process.executableURL = Bundle(for: Here.self).bundleURL.deletingLastPathComponent().appending(path: "ainews")
+    process.arguments = arguments
+    process.environment = ["AINEWS_DB": database.path]
+    let out = Pipe(), err = Pipe()
+    process.standardOutput = out
+    process.standardError = err
+    try process.run()
+    let texts = [out, err].map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
+    process.waitUntilExit()
+    return (texts[0], texts[1], process.terminationStatus)
+}
+
+@Test func exportPrintsMarkdownInTheOrderOfSaved() async throws {
+    try await withFolder { folder in
+        let database = folder.appending(path: "test.sqlite")
+        let store = try Store(path: database.path)
+        let nothing = try runCLI(["export", "saved"], database: database)
+        #expect(nothing.out.isEmpty && nothing.err == "ainews: nothing saved\n" && nothing.status == 0)
+        let unknown = try runCLI(["export", "nope"], database: database)
+        #expect(unknown.out.isEmpty && unknown.err.hasPrefix("ainews: no item with id nope") && unknown.status == 1)
+
+        // Saved in this order, so each kind lists the later one first.
+        let saved: [(String, Kind)] = [("r1", .repo), ("p1", .paper), ("n1", .news), ("n2", .news), ("p2", .paper)]
+        let rows = (saved + [("other", .news)]).map { id, kind in
+            Item(id: id, kind: kind, source: "openai", title: id, url: "https://example.com/\(id)", publishedAt: .now,
+                 clusterID: id == "n1" || id == "other" ? "n1" : nil)
+        }
+        try await store.upsert(rows)
+        for (index, row) in saved.enumerated() {
+            _ = try await store.setSaved(true, id: row.0, now: Date(timeIntervalSince1970: Double(1000 + index)))
+        }
+        let all = try runCLI(["export", "saved"], database: database)
+        #expect(all.status == 0 && all.err.isEmpty)
+        #expect(all.out.split(separator: "\n").filter { $0.hasPrefix("#") }
+            == ["# News", "## n2", "## n1", "# Papers", "## p2", "## p1", "# GitHub", "## r1"])
+        #expect(all.out.contains("- other (openai): <https://example.com/other>"))
+        // Not saved is exported too.
+        #expect(try runCLI(["export", "other"], database: database).out.hasPrefix("# other\n\n<https://example.com/other>\n"))
     }
 }
