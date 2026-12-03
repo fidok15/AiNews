@@ -69,6 +69,9 @@ final class AppModel: ObservableObject {
     /// The labels ticked for Papers, as stored; empty shows every paper.
     @Published private(set) var topics: Set<Topic> = []
     @Published var cursorID: String?
+    /// The row under the pointer, the one that shows its hover highlight (set by `Row`).
+    /// Not published: nothing is drawn from it, the row draws its own highlight.
+    var hoverID: String?
     /// Rows unfolded in place: a paper's abstract, a story's other sources.
     @Published var expanded: Set<String> = []
     /// Every source, with the outcome of the last refresh.
@@ -887,7 +890,8 @@ final class AppModel: ObservableObject {
     /// H hides (not on Saved),
     /// space unfolds a row, D, W and M pick the period, on Saved 1 to 4 pick All, News,
     /// Papers or GitHub and E exports the row, R refreshes, / opens the search, escape closes
-    /// the search, then folds everything back, then clears the topic filter.
+    /// the search, then folds everything back, then clears the topic filter. C, P, H, E and
+    /// space act on the row the arrows chose, else on the one under the pointer (`hoverID`).
     func handle(_ press: KeyPress) -> Bool {
         // With a modifier it is not a shortcut of the list; the key monitor has Command-F.
         press.modifiers.isDisjoint(with: [.command, .control, .option])
@@ -902,6 +906,8 @@ final class AppModel: ObservableObject {
     func handle(key: KeyEquivalent, characters: String, repeats: Bool = false) -> Bool {
         if searchFocused, ![.upArrow, .downArrow, .return, .escape].contains(key) { return false }
         let current = cursorList.first { $0.id == cursorID }
+        // Return is the arrows' alone: in the search field it must not open the row the pointer rests on.
+        let row = current ?? entries.first { $0.id == hoverID }?.item
         switch key {
         case .downArrow: moveCursor(1)
         case .upArrow: moveCursor(-1)
@@ -910,7 +916,7 @@ final class AppModel: ObservableObject {
         case .return: if let current { openURL(current) }
         case .space:
             // Only a row with something to unfold; else escape would fold an invisible change.
-            guard let entry = entries.first(where: { $0.id == cursorID }), entry.unfolds else { return false }
+            guard let entry = entries.first(where: { $0.id == row?.id }), entry.unfolds else { return false }
             toggleExpanded(entry.id)
         case .escape:
             if search != nil {
@@ -925,10 +931,10 @@ final class AppModel: ObservableObject {
             }
         default:
             switch characters {
-            case "p": if let current { togglePin(current) }
-            case "c": if let current { copyLink(current) }
-            case "h" where tab != .saved: if let current, !repeats { hide(current) }
-            case "e" where tab == .saved: if let current { export(current) }
+            case "p": if let row { togglePin(row) }
+            case "c": if let row { copyLink(row) }
+            case "h" where tab != .saved: if let row, !repeats { hide(row) }
+            case "e" where tab == .saved: if let row { export(row) }
             case "r": Task { await refresh() }
             case "/": openSearch()
             case "d" where tab.hasPeriod: select(Period.daily)

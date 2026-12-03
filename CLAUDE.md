@@ -792,6 +792,11 @@ and Increase Contrast change that glass in the system, not in this code.
    with their other sources, 3 × 30 papers, 10 + 20 + 30 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
+   Its scroller is the overlay kind (a thin knob while scrolling, no track) whatever "Show
+   scroll bars" says: the legacy kind is an opaque track down the glass. SwiftUI only shows or
+   hides the indicator, so `OverlayScroller`, an empty view in the list's content, sets
+   AppKit's `NSScrollView.scrollerStyle` on its `enclosingScrollView`, and observes it to set
+   it again when AppKit puts the system's kind back. Settings keeps the system's scroller.
    `/` or Command-F shows a search line above the rows (`SearchField`, a system
    `TextField`; nothing while closed). `AppModel.search` (nil is closed) narrows what is
    in memory, no query and no request: `AppModel.matches` looks for the text, case and
@@ -802,6 +807,12 @@ and Increase Contrast change that glass in the system, not in this code.
    matches), and none reads `No matches for "x".`. A tab change keeps the text, closing the
    popover clears it. The field sits outside the lazy stack, which drops what scrolls away:
    it must keep the keyboard while the arrows walk far down.
+   It is a `plain` text field beside a `magnifyingglass`, in the system label colours, on the
+   fill of a row under the pointer and as wide. No system bezel: measured in the macOS 27 SDK,
+   `roundedBorder`, `bordered` (either `textInputBorderShape`) and `NSSearchField` all paint
+   the same 98% opaque ground, near-black in dark, and `searchable` places its field only in a
+   toolbar or a sidebar. No glass of its own: the field scrolls with the rows on the popover's
+   glass (rules 3, 4). `theFieldHasNoOpaqueBox` keeps the box out.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
    source status, as plain text (rule 8); when sources failed, the count opens
    the same status list.
@@ -812,9 +823,9 @@ A right click on a row gives the row's own system menu in place of the gear's
 (`.contextMenu` on `Row`): Open, Copy link, Copy as Markdown (what the export writes),
 Pin or Unpin, Hide (not on Saved, disabled on a pinned row: unpin it first), and on Saved
 Export as Markdown…. Hide and H (`AppModel.hide`) hide for good, on News the whole story, also
-from one of its other sources, and select the next row; a held H hides one row only. The
+from one of its other sources, and select the next row when the arrows chose this one; a held H hides one row only. The
 notice "Hidden" has Undo (`AppModel.hiddenID`, dropped by any other notice) and stays until
-the popover closes. Copy link (and C, for the selected row)
+the popover closes. Copy link (and C)
 copies the url return opens, only a web url (`AppModel.copyLink`). Text reaches the
 pasteboard only through the closure `AppModel.copy`, set in `App.swift`, so tests never
 touch the real one. "Link copied" and "Copied as Markdown" are notices that go by
@@ -974,9 +985,14 @@ Rules:
   the headers) and between tabs, return opens the
   link, C copies it, P pins, H hides (not on Saved, not a pinned row), space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
-  and 4 pick All, News, Papers and GitHub and E exports the selected row, R refreshes,
+  and 4 pick All, News, Papers and GitHub and E exports the row, R refreshes,
   `/` or Command-F searches, escape closes the search, then folds everything back, then
   clears the topic filter, then closes.
+  C, P, H, E and space act on the row the arrows chose (`cursorID`), else on the row under the
+  pointer (`AppModel.hoverID`, set only by the row's `onHover`, so it is the row that shows its
+  highlight), else on nothing. SwiftUI moves the hover when the rows move, so H hides row after
+  row under a still pointer. Return is for the arrows' row only: in the search field it must
+  not open the row the pointer rests on.
   The root view's `onKeyPress` hears these while SwiftUI's focus is in the
   popover; a key monitor in `App.swift` (`AppDelegate.takes`) passes them to the same
   handler when an AppKit control (a picker) or the search field holds the keyboard or

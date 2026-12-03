@@ -402,7 +402,7 @@ struct ItemList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 4).id("top")
+                    Color.clear.frame(height: 4).id("top").background(OverlayScroller())
                     // Outside the lazy stack, which drops what scrolls away: the field keeps the
                     // keyboard while the arrows walk far down. No fade, as for the topics.
                     if model.search != nil { SearchField().modifier(HoldsGlass(name: "search")).transition(.identity) }
@@ -496,24 +496,57 @@ struct SectionHeader: View {
     }
 }
 
-/// The line above the list while the search is open: the system's text field, nothing else.
+/// Gives the scroll view it lies in overlay scrollers, a thin knob and no track, whatever
+/// "Show scroll bars" says: the other kind is an opaque track down the popover's glass.
+/// SwiftUI can only show or hide the indicator, so this sets AppKit's `scrollerStyle`, and
+/// again whenever AppKit puts the system's kind back (the setting changed, a mouse came).
+struct OverlayScroller: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) {}
+
+    final class Finder: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = enclosingScrollView?.observe(\.scrollerStyle, options: .initial) { scroll, _ in
+                MainActor.assumeIsolated { if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay } }
+            }
+        }
+    }
+}
+
+/// The line above the list while the search is open: the system's text field without its
+/// bezel, which is opaque in every style (near-black in dark), on the fill of a row under
+/// the pointer and as wide. No glass of its own: it scrolls with the rows on the popover's
+/// glass (rules 3 and 4).
 struct SearchField: View {
     @EnvironmentObject private var model: AppModel
     @FocusState private var typing: Bool
 
     var body: some View {
-        // As it goes, the field writes its text back once more: that must not reopen the search.
-        TextField("Search", text: Binding(get: { model.search ?? "" }, set: { if model.search != nil { model.search = $0 } }),
-                  prompt: Text("Search this list"))
-            .textFieldStyle(.roundedBorder)
-            .labelsHidden()
-            .focused($typing)
-            .onAppear { typing = model.searchFocused }
-            // `/` or Command-F again puts the keyboard back; a click elsewhere takes it away.
-            .onChange(of: model.searchFocused) { typing = model.searchFocused }
-            .onChange(of: typing) { model.searchFocused = typing }
-            .padding(.horizontal, Layout.margin)
-            .padding(.vertical, 6)
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            // As it goes, the field writes its text back once more: that must not reopen the search.
+            TextField("Search", text: Binding(get: { model.search ?? "" }, set: { if model.search != nil { model.search = $0 } }),
+                      prompt: Text("Search this list").foregroundStyle(.secondary))
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .focused($typing)
+                .onAppear { typing = model.searchFocused }
+                // `/` or Command-F again puts the keyboard back; a click elsewhere takes it away.
+                .onChange(of: model.searchFocused) { typing = model.searchFocused }
+                .onChange(of: typing) { model.searchFocused = typing }
+        }
+        .font(Face.body)
+        .padding(.horizontal, Layout.margin - Layout.rowInset)
+        .padding(.vertical, 6)
+        .background(concentric(9).fill(Color.primary.opacity(0.08)))
+        // The symbol and the edge are the field too.
+        .contentShape(Rectangle())
+        .onTapGesture { model.searchFocused = true }
+        .padding(.horizontal, Layout.rowInset)
+        .padding(.vertical, 2)
     }
 }
 
@@ -725,7 +758,11 @@ struct Row: View {
             Divider().padding(.horizontal, Layout.margin).opacity(last ? 0 : 1)
         }
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onHover { over in
+            hover = over
+            // For the keys. The next row may have said it is under the pointer already.
+            if over { model.hoverID = item.id } else if model.hoverID == item.id { model.hoverID = nil }
+        }
         // A press scales the row; letting go inside it opens the link.
         .gesture(
             DragGesture(minimumDistance: 0)

@@ -27,7 +27,6 @@ enum Snapshot {
 
     private static func render(into directory: URL) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
         // With AINEWS_DB set, the same states are rendered from that database instead.
         let demo = ProcessInfo.processInfo.environment["AINEWS_DB"] == nil
         let model = AppModel(demo: demo)
