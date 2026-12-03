@@ -15,7 +15,7 @@ private func withStore(_ body: (Store) async throws -> Void) async throws {
     try await body(try Store(path: directory.appending(path: "ainews.sqlite").path))
 }
 
-/// Real papers from HF Daily Papers (November 2026) with their arXiv categories and the
+/// Real papers from HF Daily Papers (September to November 2026) with their arXiv categories and the
 /// labels a reader would give them.
 private struct Labelled: Decodable {
     var title: String
@@ -57,6 +57,25 @@ private func labels(_ titleStart: String, categories: Bool = true) -> [String] {
     #expect(labels("e-means") == [])
 }
 
+@Test func xaiIsExplainabilityAndNotTheCompanyOrAnotherMeaning() {
+    // The fixture's real papers: a semantic autoencoder, a verifier that explains its
+    // verdict, data attribution, and xAI the company are not explainable AI.
+    #expect(labels("DC-SAE") == ["generation"])
+    #expect(labels("SciGen-Verifier") == ["generation", "multimodal"])
+    #expect(labels("From Reweighting to Rewriting") == ["training"])
+    #expect(labels("Another Blueprint In The Wall") == [])
+    // Interpretability is no longer safety; a paper about both carries both.
+    #expect(labels("SAE Interprets MoE") == ["xai", "architecture"])
+    #expect(labels("Abstention Direction") == ["xai", "safety", "llm"])
+
+    func topics(_ title: String, _ summary: String) -> [Topic] { Topic.label(title: title, summary: summary) }
+    #expect(topics("xAI's Grok 5", "xAI releases Grok 5. xAI's model beats the other xAI models, says xAI.") == [])
+    #expect(topics("Explaining Our Method", "We explain our method, explain why it works and give an explanation of each step.") == [])
+    #expect(topics("Authorship Attribution at Scale", "Author attribution and source attribution by probing style.") == [])
+    #expect(topics("XAI for Sensor Fault Alarms", "Explainable Artificial Intelligence (XAI) helps operators. We compare XAI methods such as SHAP and LIME.") == [.xai])
+    #expect(topics("What Drives the Forecast?", "Feature attribution, integrated gradients, saliency maps, Grad-CAM and counterfactual explanations compared.") == [.xai])
+}
+
 @Test func topicsReadCamelCaseNamesAndPreferTheNarrowerVisualLabel() {
     // "Bench" is inside the name; Vision (cs.CV) gives way to Image & video gen and 3D.
     #expect(labels("ProxyGenBench") == ["generation", "eval"])
@@ -90,8 +109,10 @@ private func labels(_ titleStart: String, categories: Bool = true) -> [String] {
 }
 
 @Test func topicKeysAndNames() {
-    #expect(Topic.allCases.count == 18)
-    #expect(Set(Topic.allCases.map(\.name)).count == 18)
+    #expect(Topic.allCases.count == 19)
+    #expect(Set(Topic.allCases.map(\.name)).count == 19)
+    #expect(Topic(rawValue: "xai")?.name == "XAI")
+    #expect(Topic(rawValue: "safety")?.name == "Safety")
     #expect(Topic(rawValue: "3d")?.name == "3D")
     #expect(Topic(rawValue: "efficiency")?.name == "Edge & efficiency")
     // Stored keys back to labels; a key from another vocabulary is skipped.
@@ -237,6 +258,27 @@ private let fixtureDay = try! Date("2026-11-26T12:00:00Z", strategy: .iso8601)
         try await store.upsert([news])
         _ = try await Refresh.run(store: store, http: FakeArxiv(.transportError), adapters: [], now: fixtureDay)
         #expect(try await store.item(id: "n")?.extra == [:])
+    }
+}
+
+@Test func aPaperLabelledByAnOlderVocabularyIsRelabelledAndATickedSafetyStays() async throws {
+    try await withStore { store in
+        // Stored when interpretability was part of "safety", with Safety ticked in Papers.
+        let paper = labelled.first { $0.title.hasPrefix("SAE Interprets MoE") }!
+        let old = Item(
+            id: "sae", kind: .paper, source: "hf_papers", title: paper.title, url: "https://arxiv.org/abs/2611.08089",
+            summary: paper.summary, publishedAt: fixtureDay, score: 5,
+            extra: ["arxiv_id": "2611.08089", "arxiv_categories": "cs.LG", "topics": "safety,architecture"], fetchedAt: fixtureDay
+        )
+        try await store.upsert([old])
+        try await store.setShownTopics([.safety])
+        #expect(try await store.papers(period: .weekly, topics: [.safety], now: fixtureDay).map(\.id) == ["sae"])
+
+        _ = try await Refresh.run(store: store, http: FakeArxiv(.transportError), adapters: [], now: fixtureDay)
+        #expect(try await store.item(id: "sae")?.topics == [.xai, .architecture])
+        #expect(try await store.shownTopics() == [.safety])
+        #expect(try await store.papers(period: .weekly, topics: [.safety], now: fixtureDay).isEmpty)
+        #expect(try await store.papers(period: .weekly, topics: [.xai], now: fixtureDay).map(\.id) == ["sae"])
     }
 }
 

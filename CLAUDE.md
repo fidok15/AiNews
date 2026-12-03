@@ -115,27 +115,39 @@ rule 2 reads it. It lives in `extra`, so no schema change.
 A paper (`kind = .paper`) carries what it is about in `extra["topics"]`: at
 most 3 keys of `Topic` separated by commas, most specific first, or an empty
 string when nothing is clear. `Topic(rawValue:)?.name` is the display name and
-`Item.topics` reads the list. The vocabulary is fixed, 18 labels, in
+`Item.topics` reads the list. The vocabulary is fixed, 19 labels, in
 `Sources/AiNewsCore/Topics.swift`:
 
 | Key | Name | Key | Name |
 |---|---|---|---|
-| `audio` | Audio | `retrieval` | Retrieval |
-| `robotics` | Robotics | `rl` | RL |
-| `3d` | 3D | `efficiency` | Edge & efficiency |
-| `world` | World models | `training` | Training |
-| `generation` | Image & video gen | `eval` | Benchmarks |
-| `multimodal` | Multimodal | `safety` | Safety & interp |
+| `audio` | Audio | `rl` | RL |
+| `robotics` | Robotics | `efficiency` | Edge & efficiency |
+| `3d` | 3D | `training` | Training |
+| `world` | World models | `eval` | Benchmarks |
+| `generation` | Image & video gen | `xai` | XAI |
+| `multimodal` | Multimodal | `safety` | Safety |
 | `vision` | Vision | `science` | Science & math |
 | `code` | Code | `architecture` | Architecture |
 | `agents` | Agents | `llm` | LLM |
+| `retrieval` | Retrieval |  |  |
 
 `Topic.label(title:summary:categories:)` is a pure function: keyword and phrase
 counting over the title and abstract, plus the paper's arXiv categories
 (`extra["arxiv_categories"]`, separated by spaces, primary first; a primary
 `cs.RO`, `cs.CV`, `cs.SD`, `eess.AS`, `cs.IR`, `cs.SE` or `cs.CR` is enough for
 its label). It is a heuristic with a known ceiling, written at the function; an
-unlabelled paper is preferred to a wrong label. Hugging Face's own
+unlabelled paper is preferred to a wrong label.
+
+`xai` is explainability and interpretability (attribution, saliency, probing, circuits,
+sparse autoencoders, concept bottlenecks, faithful explanations); `safety` is safety,
+alignment, robustness, jailbreaks, privacy and security. A paper about both carries both.
+`xai` sits just before `safety`: it is the narrower field, and often the means to a safety
+end. Bare words that mean something else are left out on purpose and only phrases count:
+"xai" (text is compared in lower case, so it would match the company xAI), "explain",
+"explainable", "attribution", "probing", "linear probe", "circuit", "sae" (also a semantic
+autoencoder) and "activation steering" (a control technique, also used in attacks).
+
+Hugging Face's own
 `ai_keywords` are not used: free text, and missing on about a quarter of
 papers, mostly the newest.
 
@@ -682,7 +694,7 @@ is the shortest under it and, for a day or a week only, that busy feeds can miss
 (`SettingsView.backgroundHelp`); Refresh when the popover opens, a toggle, and while on,
 When older than, a `Picker`),
 Sources (Papers, GitHub, Repository ranking, News, then each News section with its switch and its sources, each
-with its last outcome) and Paper topics (Show all and the 18 labels). It is `NSPopover`
+with its last outcome) and Paper topics (Show all and the 19 labels). It is `NSPopover`
 and not `MenuBarExtra` because the popover is the system component that
 brings its own Liquid Glass, and because it can be opened from code
 (`--inspect`).
@@ -827,7 +839,7 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   without labels has no such line). The first line of Papers is the topic
   filter (`TopicFilter`): a system `Menu` labelled "All topics", or "N topics"
   with a filled symbol and the ticked names beside it, holding "Show all" and
-  a checkmark `Toggle` for each of the 18 labels. Ticked labels are stored
+  a checkmark `Toggle` for each of the 19 labels. Ticked labels are stored
   (`shown_topics`) and survive a restart; Papers shows the top 30 among papers
   with any ticked label. With a filter on, a "Show all" button sits at the
   end of the line. A topic chip on a row ticks only its label; the same chip

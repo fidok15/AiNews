@@ -5,12 +5,14 @@ import Foundation
 /// also the order a paper's labels are listed in.
 ///
 /// The vocabulary was settled on 940 real papers (30 days of HF Daily Papers, November
-/// 2026): every label is on at least 27 of them.
+/// 2026): every label is on at least 27 of them. `xai` was split out of `safety` later and is
+/// rarer: 26 of 3174 papers (September to November 2026). It sits just before `safety`
+/// because it is the narrower field and often the means to a safety end.
 public enum Topic: String, CaseIterable, Sendable {
     case audio, robotics
     case threeD = "3d"
     case world, generation, multimodal, vision, code, agents, retrieval, rl, efficiency
-    case training, eval, safety, science, architecture, llm
+    case training, eval, xai, safety, science, architecture, llm
 
     /// Short enough for a small chip.
     public var name: String {
@@ -29,7 +31,8 @@ public enum Topic: String, CaseIterable, Sendable {
         case .efficiency: "Edge & efficiency"
         case .training: "Training"
         case .eval: "Benchmarks"
-        case .safety: "Safety & interp"
+        case .xai: "XAI"
+        case .safety: "Safety"
         case .science: "Science & math"
         case .architecture: "Architecture"
         case .llm: "LLM"
@@ -47,7 +50,9 @@ public enum Topic: String, CaseIterable, Sendable {
     /// Words and phrases that say a paper is about this topic, separated by commas.
     /// Lower case, no hyphens ("text to image"); a plural matches its singular. Only terms
     /// that mean the topic on their own belong here: "alignment", "mobile", "attention" and
-    /// "forecasting" were all tried and labelled the wrong papers.
+    /// "forecasting" were all tried and labelled the wrong papers. So were "sae" (a semantic
+    /// autoencoder), "explainable" and "activation steering" for XAI; "xai" alone is the
+    /// company too, since the text is in lower case.
     private var terms: String {
         switch self {
         case .audio:
@@ -78,8 +83,10 @@ public enum Topic: String, CaseIterable, Sendable {
             "distillation, fine tuning, pre training, pretraining, post training, optimizer, lora, low rank adaptation, self distillation, training recipe, synthetic data, curriculum, continual learning, data curation, supervised fine tuning, self supervised, contrastive learning, training dynamic, learning rate, model merging, policy distillation, federated learning, adapter, training data"
         case .eval:
             "benchmark, benchmarking, bench, leaderboard, llm judge, evaluation framework, evaluation suite, evaluation environment, auditing, large scale study"
+        case .xai:
+            "explainability, explainable ai, explainable ai xai, explainable artificial intelligence, artificial intelligence xai, xai method, xai technique, xai approach, xai explanation, interpretable, interpretability, mechanistic interpretability, mechanistic study, mechanistic analysis, mechanistic interpretation, sparse autoencoder, sae feature, sae latent, sae activation, crosscoder, monosemantic, monosemanticity, feature attribution, attribution map, attribution graph, attention attribution, integrated gradient, saliency map, grad cam, shap, shap and lime, lime and shap, concept bottleneck, concept activation vector, concept based explanation, counterfactual explanation, post hoc explanation, faithful explanation, explanation faithfulness, faithfulness of explanation, explanation method, cot faithfulness, probing classifier, probe direction, probing and steering, circuit discovery, circuit tracing, neuron circuit, causal tracing, activation patching, attribution patching, path patching, logit lens, tuned lens, steering vector, directional ablation"
         case .safety:
-            "interpretability, sparse autoencoder, sae, steering vector, activation steering, causal tracing, linear probe, directional ablation, concept bottleneck, safety, jailbreak, red teaming, adversarial attack, misalignment, deception, backdoor, privacy, guardrail, prompt injection, watermark, unlearning, harmful, sabotage, scheming, vulnerability, oversight, sycophancy, ai control, misuse, ai generated text, security"
+            "directional ablation, safety, jailbreak, red teaming, adversarial attack, misalignment, deception, backdoor, privacy, guardrail, prompt injection, watermark, unlearning, harmful, sabotage, scheming, vulnerability, oversight, sycophancy, ai control, misuse, ai generated text, security"
         case .science:
             "medical, clinical, biology, protein, chemistry, molecule, molecular, drug, scientific discovery, material science, physics simulation, healthcare, genomic, weather, climate, medicine, radiology, pathology, patient, theorem proving, ai scientist, biomedical, mri, ehr, dna, rna, astronomy, spectra, theorem, mathematical, mathematic, eeg, ecg, biosignal"
         case .architecture:

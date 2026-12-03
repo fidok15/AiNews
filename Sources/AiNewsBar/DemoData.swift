@@ -34,7 +34,7 @@ enum DemoData {
         var extra = ["arxiv_id": arxiv, "authors": authors]
         // Labelled as the refresh would label them. One paper is given the three longest
         // names, so the renders show the widest line of chips there can be.
-        let topics = title.hasPrefix("Latent Rollouts") ? [Topic.generation, .efficiency, .safety] : Topic.label(title: title, summary: abstract)
+        let topics = title.hasPrefix("Latent Rollouts") ? [Topic.generation, .efficiency, .science] : Topic.label(title: title, summary: abstract)
         extra["topics"] = topics.map(\.rawValue).joined(separator: ",")
         if let stars {
             extra["github_stars"] = String(stars)

@@ -28,6 +28,14 @@ private let requested = Adapters.all.count - 1
     }
 }
 
+/// The key picks a topic's tint from a small palette (`Tint.topic`), so labels can share
+/// one. XAI shares its with no other label, so beside Benchmarks or Safety it reads apart.
+@Test func xaiHasATintOfItsOwn() {
+    let tint = Tint.topic(Topic.xai.rawValue)
+    #expect(Tint.all.contains(tint))
+    #expect(Topic.allCases.filter { Tint.topic($0.rawValue) == tint } == [.xai])
+}
+
 /// A language chip is tinted with the language's GitHub colour through the same chip rule
 /// as a source, so every language in the table is held to 4.5:1 on the light and dark
 /// glass and on the solid ground, the lightest and darkest Linguist colours included
