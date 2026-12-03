@@ -29,7 +29,7 @@ by the app itself over a backdrop it paints (`AiNewsBar --stage`, see Build from
   story discussed on Hacker News or Lobsters has a line for each discussion, also when the
   story is led by another community's post; a community you turn off shows none.
 - **Papers**: the 30 most upvoted papers on Hugging Face Daily Papers in the period. Each
-  paper has up to three topic labels (Audio, Robotics, Agents, LLM and 14 more). The topic
+  paper has up to three topic labels (Audio, Robotics, Agents, LLM and 15 more). The topic
   menu above the list shows only papers with the labels you tick; clicking a label on a row
   shows only that label. The upvotes open the paper on Hugging Face, the GitHub stars its
   code.
