@@ -792,6 +792,11 @@ and Increase Contrast change that glass in the system, not in this code.
    with their other sources, 3 × 30 papers, 10 + 20 + 30 repositories, and Saved. The list is the content: it scrolls beneath both bars, which are
    `safeAreaBar`s with the hard scroll edge effect (rule 9). There is no
    plate, no detail sheet and no divider between bars and list.
+   Its scroller is the overlay kind (a thin knob while scrolling, no track) whatever "Show
+   scroll bars" says: the legacy kind is an opaque track down the glass. SwiftUI only shows or
+   hides the indicator, so `OverlayScroller`, an empty view in the list's content, sets
+   AppKit's `NSScrollView.scrollerStyle` on its `enclosingScrollView`, and observes it to set
+   it again when AppKit puts the system's kind back. Settings keeps the system's scroller.
    `/` or Command-F shows a search line above the rows (`SearchField`, a system
    `TextField`; nothing while closed). `AppModel.search` (nil is closed) narrows what is
    in memory, no query and no request: `AppModel.matches` looks for the text, case and

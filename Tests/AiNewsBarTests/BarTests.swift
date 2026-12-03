@@ -1558,6 +1558,41 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     }
 }
 
+// MARK: The list's scroller
+
+/// The list has overlay scrollers (no track down its edge, the full width for the rows)
+/// whatever "Show scroll bars" says, also after AppKit puts the system's kind back, which it
+/// does when that setting changes or a mouse comes. The settings window keeps the system's.
+@MainActor @Test func theListsScrollerIsAlwaysTheOverlayKind() async throws {
+    _ = NSApplication.shared
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .papers, period: .monthly)
+    let (shown, host) = offscreen(model)
+    let list = try #require(scrollView(in: host))
+    #expect(list.window === shown)
+    for _ in 0..<2 {
+        try await until { list.scrollerStyle == .overlay }
+        host.layoutSubtreeIfNeeded()
+        #expect(list.scrollerStyle == .overlay && list.verticalScroller?.scrollerStyle == .overlay)
+        #expect(list.contentView.frame.width == Layout.popover.width && list.hasVerticalScroller)
+        list.scrollerStyle = .legacy
+    }
+    model.select(Tab.saved)
+    try await until { list.scrollerStyle == .overlay }
+    #expect(scrollView(in: host) === list)
+
+    let settings = NSHostingView(rootView: SettingsView().environmentObject(model))
+    settings.frame = CGRect(x: 0, y: 0, width: 480, height: 640)
+    let window = NSWindow(contentRect: settings.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = settings
+    settings.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(try #require(scrollView(in: settings)).scrollerStyle == NSScroller.preferredScrollerStyle)
+}
+
 // MARK: Copy and the row menu
 
 /// C copies the url return opens, through the model's closure (never the real pasteboard),

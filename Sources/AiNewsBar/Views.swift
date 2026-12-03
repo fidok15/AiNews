@@ -402,7 +402,7 @@ struct ItemList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 4).id("top")
+                    Color.clear.frame(height: 4).id("top").background(OverlayScroller())
                     // Outside the lazy stack, which drops what scrolls away: the field keeps the
                     // keyboard while the arrows walk far down. No fade, as for the topics.
                     if model.search != nil { SearchField().modifier(HoldsGlass(name: "search")).transition(.identity) }
@@ -493,6 +493,26 @@ struct SectionHeader: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tab.title), \(count) saved")
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Gives the scroll view it lies in overlay scrollers, a thin knob and no track, whatever
+/// "Show scroll bars" says: the other kind is an opaque track down the popover's glass.
+/// SwiftUI can only show or hide the indicator, so this sets AppKit's `scrollerStyle`, and
+/// again whenever AppKit puts the system's kind back (the setting changed, a mouse came).
+struct OverlayScroller: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) {}
+
+    final class Finder: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = enclosingScrollView?.observe(\.scrollerStyle, options: .initial) { scroll, _ in
+                MainActor.assumeIsolated { if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay } }
+            }
+        }
     }
 }
 
