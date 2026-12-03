@@ -66,6 +66,15 @@ enum Snapshot {
         model.pose(tab: .saved)
         try await shoot("saved")
         guard demo else { return }
+        model.pose(tab: .news)
+        if let item = model.entries.map(\.item).first(where: { !model.isSaved($0) }) { await model.hide(item).value }
+        try await shoot("notice-hidden")
+        if let item = model.entries.first?.item { model.copyLink(item) }
+        try await shoot("notice-done")
+        model.errorText = "No source answered. Check the connection, then try Refresh again."
+        try await shoot("notice-error")
+        model.errorText = nil
+        await model.undoHide().value
         for item in model.saved { model.togglePin(item) }
         try await Task.sleep(for: .milliseconds(200))
         model.pose(tab: .saved)

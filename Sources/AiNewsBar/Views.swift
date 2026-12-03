@@ -4,9 +4,11 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var calm
     @FocusState private var focused: Bool
 
     var body: some View {
+        let notice = model.errorText ?? model.notice
         // The list is the content. The bars are registered with it as safe area bars, so
         // rows scroll beneath them under the system's scroll edge effect, with no
         // dividers or fills of our own. The ground is the popover's own Liquid Glass.
@@ -25,12 +27,17 @@ struct RootView: View {
             .safeAreaBar(edge: .bottom, spacing: 0) { Footer().modifier(HoldsGlass(name: "footer")) }
             // Both bars carry plain text, which the hard style is for.
             .scrollEdgeEffectStyle(.hard, for: .vertical)
+            .frame(width: Layout.popover.width, height: Layout.popover.height)
+            // After the frame: the header is wider than its slot, so what is inside it is laid
+            // out wider than the popover, and a notice there lost its ends and its corners.
             .overlay(alignment: .bottom) {
-                if let text = model.errorText ?? model.notice {
-                    Notice(text: text).padding(.bottom, 28).transition(.opacity.combined(with: .offset(y: 8)))
+                if let notice {
+                    Notice(text: notice, kind: model.noticeKind).padding(.bottom, 28)
+                        .transition(calm ? .opacity : .opacity.combined(with: .offset(y: 8)))
                 }
             }
-            .frame(width: Layout.popover.width, height: Layout.popover.height)
+            // Once, when it is on screen: an open popover gets a notice, or opens on one.
+            .onChange(of: model.isOpen ? notice : nil, initial: true) { _, text in if let text { model.announce(text) } }
             // Solid, the user's choice: the system's opaque window ground instead of the
             // glass, as Reduce Transparency gives. Regular paints nothing (rule 2).
             .background { if model.appearance.glass == .solid { Appearance.Glass.solidGround.ignoresSafeArea() } }
@@ -1040,23 +1047,69 @@ struct Footer: View {
 // MARK: Notice
 
 /// Says what went wrong and what to do about it, or what was done, with Undo after hiding.
+/// It lies over the rows, as wide as a row's highlight and with its corners and its text
+/// edge. Its ground is opaque, by the chip rule (`Theme.notice`), so it reads the same over
+/// any row, on the glass and on Solid. Not a material, which takes the colour of the row under
+/// it and greys; not glass, which would lie on the popover's glass (rule 3) and must not fade.
 struct Notice: View {
     let text: String
+    let kind: NoticeKind
     @EnvironmentObject private var model: AppModel
+    @Environment(\.theme) private var t
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(text).font(Face.body)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            // The text says it too.
+            Image(systemName: kind.symbol).foregroundStyle(kind.colour).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if model.errorText == nil, model.hiddenID != nil { Button("Undo") { model.undoHide() } }
-            Button("Dismiss") {
+            if kind == .hidden { action("Undo") { model.undoHide() } }
+            // What does not go by itself.
+            if kind.seconds(voiceOver: model.voiceOver()) == nil {
                 // Only the one shown: an error covers the good news.
-                if model.errorText != nil { model.errorText = nil } else { model.notice = nil }
+                action("Dismiss") { if kind == .error { model.errorText = nil } else { model.notice = nil } }
             }
         }
-        .padding(12)
-        // A standard material, not glass: it lies on the popover's glass.
-        .background(.thickMaterial, in: concentric(12))
-        .padding(10)
+        .font(Face.body)
+        .foregroundStyle(t.ink.c)
+        .padding(.leading, Layout.margin - Layout.rowInset)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .frame(minHeight: 32)
+        .background(concentric(9).fill(t.notice.c))
+        .overlay(concentric(9).stroke(.separator, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onHover { model.noticeHovered = $0 }
+        // Gone from under the pointer: the next one starts without it.
+        .onDisappear { model.noticeHovered = false }
+        .padding(Layout.rowInset)
+    }
+
+    /// A text button as in the rows (`Press`), semibold because it stands beside plain text.
+    private func action(_ title: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(title).font(Face.action).padding(.horizontal, 6).frame(minHeight: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+    }
+}
+
+extension NoticeKind {
+    var symbol: String {
+        switch self {
+        case .done: "checkmark.circle.fill"
+        case .hidden: "eye.slash.fill"
+        case .error: "exclamationmark.triangle.fill"
+        }
+    }
+
+    /// The system's colours, as in the status dot.
+    var colour: Color {
+        switch self {
+        case .done: .green
+        case .hidden: .secondary
+        case .error: .orange
+        }
     }
 }

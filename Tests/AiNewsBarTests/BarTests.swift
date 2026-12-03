@@ -25,6 +25,8 @@ private let requested = Adapters.all.count - 1
             let worst = glass.map { theme.chipText(tint).contrast(theme.chip(tint, on: $0)) }.min()!
             #expect(worst >= 4.5, "chip \(String(tint.value, radix: 16)) on \(theme == .light ? "light" : "dark"): \(worst)")
         }
+        // The notice: an opaque ground by the same rule, so what lies under it does not matter.
+        #expect(theme.ink.contrast(theme.notice) >= 4.5 && theme.notice == theme.chipFill(Tint.neutral))
     }
 }
 
@@ -1705,6 +1707,8 @@ private final class PointerWindow: NSWindow {
     await model.start()
     var copied: [String] = []
     model.copy = { copied.append($0) }
+    // On screen: a notice goes by itself only then.
+    model.pose(tab: .news)
     _ = model.handle(key: KeyEquivalent("c"), characters: "c")
     #expect(copied.isEmpty && model.notice == nil)
 
@@ -1968,4 +1972,142 @@ private final class PointerWindow: NSWindow {
     #expect(SettingsView.notListed(1, more: true) == "1 more is no longer in the lists and stays hidden.")
     #expect(SettingsView.notListed(3, more: true) == "3 more are no longer in the lists and stay hidden.")
     #expect(SettingsView.notListed(3, more: false) == "3 are no longer in the lists and stay hidden.")
+}
+
+// MARK: Notice
+
+/// Good news goes by itself, later with an Undo; an error stays until dismissed, and Undo
+/// stays while VoiceOver is on.
+@Test func howLongANoticeStaysGoesByItsKind() {
+    for voiceOver in [false, true] {
+        #expect(NoticeKind.done.seconds(voiceOver: voiceOver) == 2)
+        #expect(NoticeKind.error.seconds(voiceOver: voiceOver) == nil)
+        #expect(NoticeKind.hidden.seconds(voiceOver: voiceOver) == (voiceOver ? nil : 5))
+    }
+}
+
+/// How many of the recorded waits are over.
+@MainActor private final class Ended { var count = 0 }
+
+/// The notice's time: 2 seconds, 5 with Undo; started over once the pointer has left it and by
+/// the next notice; not running while the popover is closed, so the news of an export waits
+/// for the next open. Each wait is recorded instead of waited out, and ended by hand.
+@MainActor @Test func theNoticesTimeRunsWhileItCanBeRead() async throws {
+    let (model, folder) = try await savedModel()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var waits: [TimeInterval] = []
+    let ended = Ended()
+    model.pause = { seconds in
+        waits.append(seconds)
+        let wait = waits.count
+        while ended.count < wait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    model.voiceOver = { false }
+    let item = try #require((model.papers[.weekly] ?? []).first { !model.isSaved($0) })
+
+    // The save panel closed the popover.
+    let url = folder.appending(path: "a.md")
+    model.chooseFile = { _ in url }
+    await model.export(try #require(model.saved.first)).value
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(model.notice == "Exported a.md" && model.noticeKind == .done && waits.isEmpty)
+    model.opened()
+    try await until { waits == [2] }
+    ended.count = 1
+    try await until { model.notice == nil }
+
+    await model.hide(item).value
+    #expect(model.notice == "Hidden" && model.noticeKind == .hidden)
+    try await until { waits == [2, 5] }
+    // Under the pointer it stays, whatever the time; once left, the time starts over.
+    model.noticeHovered = true
+    ended.count = 2
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.notice == "Hidden" && waits == [2, 5])
+    model.noticeHovered = false
+    try await until { waits == [2, 5, 5] }
+    // The next notice has its own time.
+    model.copyLink(item)
+    #expect(model.noticeKind == .done)
+    try await until { waits == [2, 5, 5, 2] }
+    ended.count = 3
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.notice == "Link copied")
+    // An error covers it and stays when it goes.
+    model.errorText = "Could not."
+    #expect(model.noticeKind == .error)
+    ended.count = 4
+    try await until { model.notice == nil }
+    #expect(model.errorText == "Could not." && waits.count == 4)
+    model.errorText = nil
+
+    // With VoiceOver Undo does not run away.
+    model.voiceOver = { true }
+    await model.undoHide().value
+    await model.hide(item).value
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.notice == "Hidden" && waits.count == 4)
+}
+
+/// VoiceOver hears a notice once, when it is on screen.
+@MainActor @Test func aNoticeIsAnnouncedOnce() async throws {
+    _ = NSApplication.shared
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var heard: [String] = []
+    model.announce = { heard.append($0) }
+    model.voiceOver = { true }
+    model.errorText = "Could not."
+    let (window, host) = offscreen(model)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(heard.isEmpty && window.contentView === host)
+    model.pose(tab: .papers)
+    try await until { host.layoutSubtreeIfNeeded(); return heard == ["Could not."] }
+    model.errorText = nil
+    await model.hide(try #require(model.entries.first { !model.isSaved($0.item) }).item).value
+    try await until { host.layoutSubtreeIfNeeded(); return heard.count == 2 }
+    // What redraws the popover does not say it again.
+    await model.reload()
+    model.select(Tab.github)
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(heard == ["Could not.", "Hidden"])
+    // Another hide is another notice, with the same words.
+    await model.hide(try #require(model.entries.first { !model.isSaved($0.item) }).item).value
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(heard == ["Could not.", "Hidden", "Hidden"])
+}
+
+/// The notice lies inside the popover, as wide as a row's highlight. It used to be laid out on
+/// the header's width, which is more than the popover's, so it ran off both sides and lost its
+/// corners. Its ground is opaque: the pixels are its colour, over whatever row is under it.
+@MainActor @Test(arguments: [ColorScheme.light, .dark]) func theNoticeIsAsWideAsARow(scheme: ColorScheme) async throws {
+    _ = NSApplication.shared
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .papers)
+    model.errorText = "Short"
+    let (window, host) = offscreen(model)
+    window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    try await Task.sleep(for: .milliseconds(400))
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let scale = CGFloat(bitmap.pixelsWide) / Layout.popover.width
+    let ground = try #require(NSColor((scheme == .dark ? Theme.dark : Theme.light).notice.c).usingColorSpace(.sRGB))
+    // Just inside its lower edge, below the text.
+    let y = Int((Layout.popover.height - 28 - Layout.rowInset - 4) * scale)
+    let columns = (0..<bitmap.pixelsWide).filter { x in
+        // Its numbers are sRGB, whatever space it names: converting them would shift the dark ones.
+        guard let pixel = bitmap.colorAt(x: x, y: y) else { return false }
+        return abs(pixel.redComponent - ground.redComponent) < 0.02 && abs(pixel.blueComponent - ground.blueComponent) < 0.02
+            && pixel.alphaComponent > 0.99
+    }
+    let left = CGFloat(try #require(columns.first)) / scale, right = CGFloat(try #require(columns.last) + 1) / scale
+    #expect(abs(left - Layout.rowInset) < 4 && abs(Layout.popover.width - Layout.rowInset - right) < 4, "\(left) to \(right)")
+    // One piece: no row shows through.
+    #expect(columns.count >= Int((right - left) * scale) - 2)
 }

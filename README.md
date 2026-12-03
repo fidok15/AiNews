@@ -148,7 +148,8 @@ uses another database file.
 - A right click on a row has Open, Copy link, Copy as Markdown, Pin or Unpin and Hide, and on
   Saved Export as Markdown in place of Hide.
 - Hide (or H) takes a story with all its sources, a paper or a repository out of its list for
-  good, in the app and in `ainews list`; the next one moves up. Undo is in the notice;
+  good, in the app and in `ainews list`; the next one moves up. The notice has
+  Undo for five seconds, longer while the pointer is on it (with VoiceOver, until you dismiss it);
   Command-Z does the same after the notice is gone, one hide after another, until you quit
   AiNews. Settings lists what is hidden, newest first, each with Show again, and has Show all
   again. A pinned item cannot be hidden; unpin it first.

@@ -48,6 +48,22 @@ struct SourceLine: Identifiable, Equatable {
     var enabled = true
 }
 
+/// What the notice above the footer says: something was done, something was hidden (it
+/// offers Undo), or something failed.
+enum NoticeKind {
+    case done, hidden, error
+
+    /// Good news goes by itself, later when there is an Undo to reach; an error stays until it
+    /// is dismissed. So does Undo while VoiceOver is on: getting to it takes longer.
+    func seconds(voiceOver: Bool) -> TimeInterval? {
+        switch self {
+        case .done: 2
+        case .hidden: voiceOver ? nil : 5
+        case .error: nil
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let store: Store?
@@ -93,9 +109,20 @@ final class AppModel: ObservableObject {
     var copy: (String) -> Void = { _ in }
     @Published private(set) var developed = false
     @Published var errorText: String?
-    /// Good news, shown where `errorText` is until the popover closes. Apart from it, because
-    /// the right-click refresh shows `errorText` as its own failure.
-    @Published var notice: String? { didSet { hiddenID = nil } }
+    /// Good news, shown where `errorText` is until it goes by itself (`say`) or the popover
+    /// closes. Apart from it, because the right-click refresh shows `errorText` as its own failure.
+    @Published var notice: String? { didSet { hiddenID = nil; noticeClock?.cancel() } }
+    /// The pointer is over the notice, which keeps it up.
+    var noticeHovered = false { didSet { if noticeHovered != oldValue { startNoticeClock() } } }
+    private var noticeClock: Task<Void, Never>?
+    /// Whether VoiceOver is on, and how it is told of a notice; the tests answer for it.
+    var voiceOver: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
+    var announce: (String) -> Void = {
+        var text = AttributedString($0)
+        // The list changes at the same moment, which VoiceOver would speak over it.
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
+    }
     /// What the notice "Hidden" is about, for its Undo; any other notice takes it away.
     private(set) var hiddenID: String?
     /// How many items (a story is one) the user hid, for Settings.
@@ -108,7 +135,7 @@ final class AppModel: ObservableObject {
     /// The search field has the keyboard, so keys type in it (`handle`). Set as it opens, not
     /// when the focus arrives, so a key typed in between is no shortcut either.
     @Published var searchFocused = false
-    @Published private(set) var isOpen = false
+    @Published private(set) var isOpen = false { didSet { startNoticeClock() } }
     /// Set by the snapshot tool and the tests: nothing refreshes in the background.
     var frozenTime: TimeInterval?
     /// Why each source failed in the last refresh; empty when every source answered.
@@ -196,7 +223,7 @@ final class AppModel: ObservableObject {
     /// The background loop, and the interval it runs at; nil while none runs.
     private var background: Task<Void, Never>?
     private(set) var backgroundInterval: TimeInterval?
-    /// How the background loop waits; the tests record the interval instead of waiting.
+    /// How the background loop and the notice wait; the tests record the time instead of waiting.
     var pause: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     /// Stores what changed from the settings shown and reschedules the background loop at
@@ -608,6 +635,7 @@ final class AppModel: ObservableObject {
         isOpen = false
         developed = false
         notice = nil
+        noticeHovered = false
         search = nil
     }
 
@@ -779,8 +807,7 @@ final class AppModel: ObservableObject {
                 if !hidden, try await store.item(id: row.id) == nil { errorText = Self.notStored("hide") }
                 await reload()
                 guard hidden else { return }
-                notice = "Hidden"
-                hiddenID = row.id
+                say("Hidden", undoes: row.id)
             } catch {
                 errorText = "Could not hide this (\(error)). Try again."
             }
@@ -846,7 +873,7 @@ final class AppModel: ObservableObject {
                 // Not atomic: that writes a second file beside this one, and the panel gave
                 // access to this one only (Downloads is a protected folder).
                 try Data(text.utf8).write(to: url)
-                notice = "Exported \(url.lastPathComponent)"
+                say("Exported \(url.lastPathComponent)")
             } catch {
                 errorText = name.map {
                     "Could not write \($0) (\(error.localizedDescription)). Export it again and choose another folder."
@@ -889,18 +916,33 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// A notice that goes by itself after a moment, unless another one took its place.
-    private func say(_ text: String) {
+    // MARK: Notice
+
+    /// What the notice on screen is; an error covers good news.
+    var noticeKind: NoticeKind { errorText != nil ? .error : hiddenID != nil ? .hidden : .done }
+
+    /// Good news that goes by itself (`NoticeKind.seconds`), unless another notice takes its
+    /// place. `undoes` is what was hidden.
+    private func say(_ text: String, undoes id: String? = nil) {
+        // The same words again (one hide after another) are no change the popover could announce.
+        if isOpen, errorText == nil, notice == text { announce(text) }
         notice = text
-        notices += 1
-        let shown = notices
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            if shown == notices, notice == text { notice = nil }
-        }
+        hiddenID = id
+        startNoticeClock()
     }
 
-    private var notices = 0
+    /// Starts the time of the good news over. It runs only while the popover is open, so the
+    /// news of an export, whose panel closes the popover, waits for the next open, and not
+    /// under the pointer.
+    private func startNoticeClock() {
+        noticeClock?.cancel()
+        let kind: NoticeKind = hiddenID == nil ? .done : .hidden
+        guard notice != nil, isOpen, !noticeHovered, let seconds = kind.seconds(voiceOver: voiceOver()) else { return }
+        noticeClock = Task {
+            await pause(seconds)
+            if !Task.isCancelled { notice = nil }
+        }
+    }
 
     /// The window cleanup (another refresh, the CLI) removed the row while it was on screen.
     private static func notStored(_ verb: String) -> String {

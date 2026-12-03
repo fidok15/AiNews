@@ -55,6 +55,8 @@ struct Theme: Equatable, Sendable {
     func chipFill(_ tint: Hex) -> Hex { chipBase.under(tint, chipTint) }
     /// What a chip shows with `glass` behind it.
     func chip(_ tint: Hex, on glass: Hex) -> Hex { glass.under(chipFill(tint), chipOpacity) }
+    /// The notice's ground: a chip's fill without a tint of its own, lettered in the ink.
+    var notice: Hex { chipFill(Tint.neutral) }
     /// The tint pulled towards the ink by `chipInk`, and further, in steps of 0.05, while
     /// it stays under 4.5:1 on the chip's fill. Every source and topic tint passes at
     /// `chipInk`; only a pale tint such as JavaScript's yellow on light goes further. The
@@ -118,6 +120,7 @@ enum Face {
     static let number = Font.callout.weight(.semibold).monospacedDigit()
     static let rank = Font.body.weight(.semibold).monospacedDigit()
     static let section = Font.body.weight(.semibold)        // 13, the headers of Saved
+    static let action = Font.callout.weight(.semibold)      // the notice's Undo and Dismiss
     static let chip = Font.subheadline.weight(.medium)      // 11
     static let footer = Font.footnote                      // 10
     static let icon = Font.body.weight(.medium)             // the pin
