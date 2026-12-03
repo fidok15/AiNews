@@ -250,8 +250,16 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   cluster, and a story with any marked row is left out, whatever its `cluster_id` or lead is by
   now. After clustering the refresh marks the rows that joined a hidden story
   (`Store.hideJoined`), so it stays hidden when the rows it was hidden with leave it or the
-  window. A saved item is never marked: `hide` returns false for it. Added after the first version of
-  the schema as a new table, so opening an older database touches no row.
+  window. A saved item is never marked: `hide` returns false for it. `unhide` also brings back
+  whatever else was hidden of the same story by now, because one marked row keeps a story out.
+  Added after the first version of the schema as a new table, so opening an older database touches no row.
+- `hidden_times(hidden_with, hidden_at)`: when each thing was hidden, for the order of
+  `Store.hidden()`: the hidden things that are still stored as `Hidden` (id, source, title),
+  newest first, a story once, titled by the row it was hidden with, else by another stored row.
+  `hiddenCount` minus those is what is no longer stored. Hidden before this table existed is no
+  row, reads as time 0 and goes last. A table and not a column of `hidden_items`: the version
+  before it inserts into `hidden_items` without naming columns (in every refresh), so one more
+  column would break that version when a failed update puts it back.
 - `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
   `Store.setRefreshSettings`, which given the settings it started from writes only the keys
   that changed, so two quick changes never undo each other; `RefreshSettings` in
@@ -685,7 +693,9 @@ accessory; closing it only hides it). It holds the settings the popover has, thr
 same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
 topic label), so a change in one shows in the other at once, plus the refresh settings
 that live only here (`AppModel.refreshSetting`): General (Launch at login and
-Check for app updates, bundle only; the version; the database path with Show in Finder;
+Check for app updates, bundle only; the version; the database path with Show in Finder),
+Hidden (one row per hidden thing, `AppModel.hiddenItems`: title, source name, Show again; the
+newest 5, the rest in a `DisclosureGroup` "Show N more"; one line for what is no longer stored;
 "Hidden items: N" with Show all again, disabled at 0),
 Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
 "Appearance" below), Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
@@ -825,7 +835,8 @@ Pin or Unpin, Hide (not on Saved, disabled on a pinned row: unpin it first), and
 Export as Markdown…. Hide and H (`AppModel.hide`) hide for good, on News the whole story, also
 from one of its other sources, and select the next row when the arrows chose this one; a held H hides one row only. The
 notice "Hidden" has Undo (`AppModel.hiddenID`, dropped by any other notice) and stays until
-the popover closes. Copy link (and C)
+the popover closes. Undo and Command-Z are `AppModel.undoHide`: the last hide since the app
+started that was not shown again, its notice up or not, then the one before it. Copy link (and C)
 copies the url return opens, only a web url (`AppModel.copyLink`). Text reaches the
 pasteboard only through the closure `AppModel.copy`, set in `App.swift`, so tests never
 touch the real one. "Link copied" and "Copied as Markdown" are notices that go by
@@ -986,7 +997,7 @@ Rules:
   link, C copies it, P pins, H hides (not on Saved, not a pinned row), space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub and E exports the row, R refreshes,
-  `/` or Command-F searches, escape closes the search, then folds everything back, then
+  Command-Z undoes the last hide, `/` or Command-F searches, escape closes the search, then folds everything back, then
   clears the topic filter, then closes.
   C, P, H, E and space act on the row the arrows chose (`cursorID`), else on the row under the
   pointer (`AppModel.hoverID`, set only by the row's `onHover`, so it is the row that shows its
@@ -999,7 +1010,10 @@ Rules:
   nothing does, so a focused picker does not keep the arrows. Space stays the control's.
   While the search field has the keyboard (`AppModel.searchFocused`, set as it opens) the
   handler, where both ways end, takes only up, down, return and escape; every other key
-  types. Keys with Command, Control or Option are no shortcuts, except Command-F. The app
+  types. Keys with Command, Control or Option are no shortcuts, except Command-F and Command-Z,
+  which the key monitor has. In the search field Command-Z is the field's own undo: the monitor
+  runs it and calls `didChangeText`, because the field editor's undo posts no text change and
+  SwiftUI would keep the list narrowed to the old text. The app
   delegate sets a main menu that is never shown, only so Command-X, C, V and A work in the field.
   Rows and controls carry VoiceOver labels.
 - Look at the work, and know what each check can show. `--snapshot` renders

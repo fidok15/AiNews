@@ -36,6 +36,15 @@ struct SettingsView: View {
                         }
                     }
                 }
+            }
+            Section("Hidden") {
+                let items = model.hiddenItems, shown = Self.hiddenShown
+                ForEach(items.prefix(shown), content: hidden)
+                // The system's own way to keep a long list short: it folds.
+                if items.count > shown {
+                    DisclosureGroup("Show \(items.count - shown) more") { ForEach(items.dropFirst(shown), content: hidden) }
+                }
+                if let text = Self.notListed(model.hiddenCount - items.count, more: !items.isEmpty) { Text(text).foregroundStyle(.secondary) }
                 LabeledContent("Hidden items: \(model.hiddenCount)") {
                     Button("Show all again") { Task { await model.showHiddenAgain() } }
                         .disabled(model.hiddenCount == 0)
@@ -125,6 +134,28 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 460, minHeight: 520)
+    }
+
+    /// The newest hidden things are rows of the section; the rest are behind "Show N more".
+    static let hiddenShown = 5
+
+    /// One hidden thing: its title, its source as the app names it, and the way back.
+    private func hidden(_ item: Hidden) -> some View {
+        LabeledContent {
+            Button("Show again") { Task { await model.showAgain(item.id) } }
+                .accessibilityLabel("Show \(item.title) again")
+        } label: {
+            Text(item.title).lineLimit(2)
+            Text(Fmt.sourceName(item.source))
+        }
+    }
+
+    /// What is hidden but no longer stored (a repository that left trending) has no title to
+    /// show; nil when there is none. `more`: it follows rows.
+    static func notListed(_ count: Int, more: Bool) -> String? {
+        guard count > 0 else { return nil }
+        return "\(count)\(more ? " more" : "") " + (count == 1 ? "is no longer in the lists and stays hidden."
+            : "are no longer in the lists and stay hidden.")
     }
 
     /// "Every hour", or "Off" for 0.

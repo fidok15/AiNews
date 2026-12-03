@@ -1515,6 +1515,15 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
         for key in ["p", "r", "d", "w", "m", "e", "c", "h", "1", "4", "/", " ", "x"] { #expect(!send(try keyDown(key, in: window)), "\(key)") }
         try await until { model.search == "prdwmech14/ x" }
         #expect(model.savedIDs == saved && model.period == .weekly && model.tab == .news && !model.refreshing)
+        // Command-Z is the field's own undo, and the list follows the text it leaves. With
+        // nothing left to undo it does nothing.
+        for _ in 0..<2 {
+            #expect(send(try keyDown("z", .command, in: window)))
+            try await until { model.search == "" && field.currentEditor()?.string == "" }
+        }
+        #expect(model.searchFocused)
+        #expect(!send(try keyDown("q", in: window)))
+        try await until { model.search == "q" }
 
         model.search = ""
         #expect(send(try keyDown("\u{F701}", code: 125, .function, in: window)))
@@ -1885,4 +1894,78 @@ private final class PointerWindow: NSWindow {
     try await #require(model.store).cleanup(now: Date().addingTimeInterval(90 * 86_400))
     await model.hide(paper).value
     #expect(model.errorText?.hasPrefix("Could not hide this: it is no longer stored") == true && model.notice == nil)
+}
+
+/// Command-Z in the popover undoes the last hide of this session, also after its notice is
+/// gone, then the one before it. Nothing to undo: nothing happens. While the search field has
+/// the keyboard it is the field's.
+@MainActor @Test func commandZUndoesTheLastHide() async throws {
+    _ = NSApplication.shared
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    model.pose(tab: .github)
+    for item in model.entries.map(\.item) where model.isSaved(item) { await model.togglePin(item).value }
+    let window = offscreen(model).window
+    let z = try keyDown("z", .command, in: window)
+    let rows = model.entries.map(\.id)
+    // Nothing hidden yet.
+    #expect(AppDelegate.takes(z, in: window, model))
+    await model.undoHide().value
+    #expect(model.entries.map(\.id) == rows && model.errorText == nil && model.notice == nil)
+
+    for id in rows.prefix(3) { await model.hide(try #require(model.entries.first { $0.id == id }).item).value }
+    #expect(model.hiddenItems.map(\.id) == rows.prefix(3).reversed() && model.hiddenCount == 3)
+    model.notice = nil
+    // Typing: it is the field's.
+    model.openSearch()
+    _ = AppDelegate.takes(z, in: window, model)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.hiddenCount == 3)
+    model.search = nil
+    #expect(AppDelegate.takes(z, in: window, model))
+    try await until { model.hiddenCount == 2 }
+    #expect(model.hiddenItems.map(\.id) == [rows[1], rows[0]] && model.entries.contains { $0.id == rows[2] })
+
+    // Shown again in Settings: not Command-Z's any more.
+    await model.showAgain(rows[1])
+    #expect(AppDelegate.takes(z, in: window, model))
+    try await until { model.hiddenCount == 0 }
+    #expect(model.entries.map(\.id) == rows)
+
+    // At once after H, and twice in a row: each waits for what came before it.
+    for id in rows.prefix(2) { model.hide(try #require(model.entries.first { $0.id == id }).item) }
+    model.undoHide()
+    await model.undoHide().value
+    #expect(model.hiddenCount == 0 && model.entries.map(\.id) == rows)
+    #expect(try await #require(model.store).hiddenCount() == 0)
+}
+
+/// Settings brings back one hidden thing, a story with all its sources, and the lists follow at
+/// once, the popover open or closed. The notice goes with the one it is about only.
+@MainActor @Test(arguments: [true, false]) func settingsShowsOneHiddenThingAgain(open: Bool) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    if open { model.opened() }
+    let rows = model.entries.map(\.id)
+    let story = try #require(model.entries.first { !$0.others.isEmpty && !model.isSaved($0.item) })
+    let other = try #require(model.entries.first { $0.id != story.id && !model.isSaved($0.item) })
+    await model.hide(story.item).value
+    await model.hide(other.item).value
+    // A story is one row, by its title; the second line is the source's name.
+    #expect(model.hiddenItems.map(\.title) == [other.item.title, story.item.title])
+    await model.showAgain(story.id)
+    #expect(model.entries.map(\.id) == rows.filter { $0 != other.id })
+    #expect(model.entries.first { $0.id == story.id }?.others.count == story.others.count)
+    #expect(model.hiddenItems.map(\.id) == [other.id] && model.hiddenCount == 1 && model.notice == "Hidden")
+    await model.showAgain(other.id)
+    #expect(model.entries.map(\.id) == rows && model.hiddenItems.isEmpty && model.notice == nil)
+}
+
+@MainActor @Test func hiddenThingsNoLongerStoredAreOneLine() {
+    #expect(SettingsView.notListed(0, more: true) == nil)
+    #expect(SettingsView.notListed(1, more: true) == "1 more is no longer in the lists and stays hidden.")
+    #expect(SettingsView.notListed(3, more: true) == "3 more are no longer in the lists and stay hidden.")
+    #expect(SettingsView.notListed(3, more: false) == "3 are no longer in the lists and stay hidden.")
 }

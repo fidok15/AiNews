@@ -729,3 +729,81 @@ private func repo(_ name: String, fetched: Double = 0, gained: Int, saved: Bool 
     store = try Store(path: path)
     #expect(try await store.papers(period: .weekly, now: now).map(\.id) == [item("p").id])
 }
+
+/// The list behind Settings: newest first, a story as one row named after the row it was
+/// hidden with, what is no longer stored only counted. One comes back alone, or all do.
+@Test func whatIsHiddenIsListedNewestFirst() async throws {
+    try await withStore { store in
+        func story(_ key: String, _ source: String, _ cluster: String?) -> Item {
+            Item(id: key, kind: .news, source: source, title: "Story \(key)", url: "https://n.example/\(key)", publishedAt: now, fetchedAt: now, clusterID: cluster)
+        }
+        let old = paper("old", daysAgo: 1, score: 5), gone = repo("o/gone", gained: 9)
+        try await store.upsert([story("a", "openai", "a"), story("b", "techcrunch", "a"), old, gone])
+        #expect(try await store.hidden().isEmpty)
+        for (minutes, id) in [(2.0, "b"), (1, old.id), (3, gone.id)] {
+            #expect(try await store.hide(id: id, now: now.addingTimeInterval(minutes * 60)))
+        }
+        // Hidden later or not, a row that joins the story changes neither its place nor its name.
+        try await store.upsert([story("c", "the_verge", "a")])
+        try await store.hideJoined()
+        #expect(try await store.hidden().map(\.title) == ["o/gone", "Story b", old.title])
+        #expect(try await store.hidden().map(\.source) == ["github_trending", "techcrunch", "hf_papers"])
+
+        // The repository left trending: no title any more, still hidden and counted.
+        try await store.upsert([repo("o/new", fetched: 3600, gained: 1)])
+        try await store.cleanup(now: now)
+        #expect(try await store.hidden().map(\.id) == ["b", old.id])
+        #expect(try await store.hiddenCount() == 3)
+        // The row the story was hidden with is gone: another of its rows names it.
+        try await store.run("DELETE FROM items WHERE id = 'b'")
+        let name = try await store.hidden().first?.title
+        #expect(name == "Story a" || name == "Story c")
+
+        try await store.unhide(id: "b")
+        #expect(try await store.hidden().map(\.id) == [old.id])
+        #expect(try await Set(store.news(period: .weekly, now: now).flatMap { [$0.item.id] + $0.others.map(\.id) }) == ["a", "c"])
+        #expect(try await store.hiddenCount() == 2)
+        try await store.unhideAll()
+        #expect(try await store.hidden().isEmpty)
+        #expect(try await store.hiddenCount() == 0)
+        #expect(try await store.run("SELECT 1 FROM hidden_times", []) { _ in 1 }.isEmpty)
+    }
+}
+
+/// Two stories hidden apart that a refresh made one: showing either again shows the story.
+@Test func showingOneOfTwoHiddenStoriesThatBecameOneShowsIt() async throws {
+    try await withStore { store in
+        func story(_ key: String) -> Item {
+            Item(id: key, kind: .news, source: key, title: key, url: "https://n.example/\(key)", publishedAt: now, fetchedAt: now)
+        }
+        try await store.upsert([story("openai"), story("the_verge"), story("nvidia")])
+        for id in ["openai", "the_verge", "nvidia"] { try await store.hide(id: id) }
+        for id in ["openai", "the_verge"] { try await store.setClusterID("openai", id: id) }
+        try await store.unhide(id: "the_verge")
+        #expect(try await store.news(period: .weekly, now: now).map(\.item.id) == ["openai"])
+        #expect(try await store.hidden().map(\.id) == ["nvidia"])
+    }
+}
+
+/// A database whose `hidden_items` is older than `hidden_times` keeps what was hidden, below
+/// what is hidden from now on, and the version that made it can still write to it.
+@Test func whatWasHiddenBeforeTheTimesIsKeptAndGoesLast() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ainews-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appending(path: "ainews.sqlite").path
+    var store = try Store(path: path)
+    try await store.upsert(["a", "b", "c", "d"].map { item($0) })
+    // As the version before the times left it.
+    try await store.run("DROP TABLE hidden_times")
+    let older = "INSERT OR REPLACE INTO hidden_items SELECT id, ?1 FROM items WHERE id = ?1"
+    for key in ["a", "b"] { try await store.run(older, [item(key).id]) }
+
+    store = try Store(path: path)
+    #expect(try await store.hidden().map(\.id) == ["b", "a"].map { item($0).id })
+    #expect(try await store.hide(id: item("c").id, now: now))
+    #expect(try await store.hidden().map(\.id) == ["c", "b", "a"].map { item($0).id })
+    // The older app, put back by a failed update, opens the same file.
+    try await store.run(older, [item("d").id])
+    #expect(try await store.hiddenCount() == 4)
+    #expect(try await store.hidden().first?.id == item("c").id)
+}

@@ -100,6 +100,8 @@ final class AppModel: ObservableObject {
     private(set) var hiddenID: String?
     /// How many items (a story is one) the user hid, for Settings.
     @Published private(set) var hiddenCount = 0
+    /// The ones that are still stored, newest first; the rest are only counted.
+    @Published private(set) var hiddenItems: [Hidden] = []
     /// What the search field holds; nil while the search is closed. It narrows the lists in
     /// memory: no store query, no request.
     @Published var search: String? { didSet { if search == nil { searchFocused = false } } }
@@ -277,7 +279,8 @@ final class AppModel: ObservableObject {
             // The repository ranking that is not chosen is not a source here: no line, no status.
             let off = try await store.inactiveSources()
             let ranking = try await store.repoRanking()
-            let hidden = try await store.hiddenCount()
+            let hidden = try await store.hidden()
+            let hiddenCount = try await store.hiddenCount()
             var lines: [SourceLine] = []
             for adapter in Adapters.all where adapter.source != ranking.other.source {
                 let fetched = demo ? demoFetched : try await store.sourceState(for: adapter.source)?.lastFetch
@@ -296,7 +299,8 @@ final class AppModel: ObservableObject {
                 self.repos = repos
                 self.news = news
                 repoRanking = ranking
-                hiddenCount = hidden
+                hiddenItems = hidden
+                self.hiddenCount = hiddenCount
                 saved = pinned
                 savedIDs = Set(pinned.map(\.id))
                 sources = lines
@@ -767,9 +771,10 @@ final class AppModel: ObservableObject {
         if let index, cursorID == item.id {
             cursorID = (rows.dropFirst(index + 1).first ?? rows.prefix(index).last)?.id
         }
-        return Task {
+        let task = Task {
             do {
                 let hidden = try await store.hide(id: row.id)
+                if hidden { hides.append(row.id) }
                 // Not hidden: the row is gone, or was pinned meanwhile (the CLI), which the reload shows.
                 if !hidden, try await store.item(id: row.id) == nil { errorText = Self.notStored("hide") }
                 await reload()
@@ -780,23 +785,42 @@ final class AppModel: ObservableObject {
                 errorText = "Could not hide this (\(error)). Try again."
             }
         }
+        hiding = task
+        return task
     }
 
-    /// The notice's Undo.
+    /// What was hidden since the app started and not shown again, the last one last.
+    private var hides: [String] = []
+    /// The last hide or undo, which the next undo waits for: Command-Z right after H undoes
+    /// that H, and twice in a row two hides.
+    private var hiding: Task<Void, Never>?
+
+    /// Undoes the last hide of this session, whether its notice is still up or not: the
+    /// notice's Undo and Command-Z. Nothing to undo: nothing happens.
     @discardableResult
     func undoHide() -> Task<Void, Never> {
-        guard let id = hiddenID else { return Task {} }
-        return Task { await unhide { try await $0.unhide(id: id) } }
+        let before = hiding
+        let task = Task {
+            await before?.value
+            if let id = hides.last { await showAgain(id) }
+        }
+        hiding = task
+        return task
     }
 
-    /// Settings: everything hidden is back.
-    func showHiddenAgain() async { await unhide { try await $0.unhideAll() } }
+    /// Settings: one hidden thing (`Hidden.id`) is back, a story with all its sources.
+    func showAgain(_ id: String) async { await unhide(id) { try await $0.unhide(id: id) } }
 
-    private func unhide(_ change: (Store) async throws -> Void) async {
+    /// Settings: everything hidden is back.
+    func showHiddenAgain() async { await unhide(nil) { try await $0.unhideAll() } }
+
+    /// `id` is what comes back, nil for everything.
+    private func unhide(_ id: String?, _ change: (Store) async throws -> Void) async {
         guard let store else { return }
         do {
             try await change(store)
-            if hiddenID != nil { notice = nil }
+            hides.removeAll { id == nil || $0 == id }
+            if let shown = hiddenID, id == nil || shown == id { notice = nil }
         } catch {
             errorText = "Could not show this again (\(error)). Try again."
         }
