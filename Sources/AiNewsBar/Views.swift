@@ -758,7 +758,11 @@ struct Row: View {
             Divider().padding(.horizontal, Layout.margin).opacity(last ? 0 : 1)
         }
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onHover { over in
+            hover = over
+            // For the keys. The next row may have said it is under the pointer already.
+            if over { model.hoverID = item.id } else if model.hoverID == item.id { model.hoverID = nil }
+        }
         // A press scales the row; letting go inside it opens the link.
         .gesture(
             DragGesture(minimumDistance: 0)

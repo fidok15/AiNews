@@ -1461,10 +1461,12 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
 }
 
 /// The popover's content in a window that is never put on screen.
-@MainActor private func offscreen(_ model: AppModel) -> (window: NSWindow, host: NSView) {
+@MainActor private func offscreen(_ model: AppModel) -> (window: NSWindow, host: NSView) { offscreen(model, in: NSWindow.self) }
+
+@MainActor private func offscreen<Window: NSWindow>(_ model: AppModel, in _: Window.Type) -> (window: Window, host: NSView) {
     let host = NSHostingView(rootView: RootView().environmentObject(model))
     host.frame = CGRect(origin: .zero, size: Layout.popover)
-    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    let window = Window(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     host.layoutSubtreeIfNeeded()
@@ -1485,7 +1487,7 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
 }
 
 /// One at a time: SwiftUI moves its focus between two windows of one process that both hold a
-/// focused field. The app has one such window.
+/// focused field, or say they are the key window. The app has one such window.
 @MainActor @Suite(.serialized) struct SearchFieldTests {
     /// Both ways a key reaches the model, with real key events and the real field: the app
     /// delegate's monitor, which sees an event first, then the window, whose root view has
@@ -1556,6 +1558,32 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
         try await Task.sleep(for: .milliseconds(300))
         #expect(textField(in: host)?.currentEditor() != nil && window.firstResponder is NSText && model.searchFocused)
     }
+
+    /// With the real rows: the pointer's row reaches the model, and H hides row after row under a
+    /// pointer that does not move, each time the one that slid under it. Off the rows, nothing.
+    @Test func hHidesRowAfterRowUnderAStillPointer() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(demo: true)
+        model.frozenTime = 1000
+        await model.start()
+        model.pose(tab: .github)
+        for item in model.entries.map(\.item) where model.isSaved(item) { await model.togglePin(item).value }
+        let (window, host) = offscreen(model, in: PointerWindow.self)
+        for hidden in 1...3 {
+            let first = try #require(model.entries.first).id
+            try await until { host.layoutSubtreeIfNeeded(); return model.hoverID == first }
+            try #require(model.hoverID == first && model.cursorID == nil)
+            // As the app does: the monitor sees a key first, then the window.
+            let h = try keyDown("h", in: window)
+            if !AppDelegate.takes(h, in: window, model) { window.sendEvent(h) }
+            try await until { model.hiddenCount == hidden }
+            #expect(!model.entries.contains { $0.id == first })
+        }
+        // The header bar.
+        try window.move(to: NSPoint(x: 60, y: 612))
+        try await until { model.hoverID == nil }
+        #expect(model.hoverID == nil)
+    }
 }
 
 // MARK: The list's scroller
@@ -1591,6 +1619,71 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     settings.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(100))
     #expect(try #require(scrollView(in: settings)).scrollerStyle == NSScroller.preferredScrollerStyle)
+}
+
+// MARK: The row under the pointer
+
+/// P, C, H, E and space act on the row chosen with the arrows, else on the row under the
+/// pointer, else on nothing.
+@MainActor @Test(arguments: ["p", "c", "h", "e", " "], [(hover: true, keyboard: false), (false, true), (true, true), (false, false)])
+func theLettersActOnTheKeyboardsRowThenThePointers(key: String, chosen: (hover: Bool, keyboard: Bool)) async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = [], exported: [String] = []
+    model.copy = { copied.append($0) }
+    model.chooseFile = { exported.append($0); return nil }
+    model.select(key == "e" ? Tab.saved : .papers)
+    let rows = model.entries.filter { key == "e" || !model.isSaved($0.item) }
+    let pointed = try #require(rows.first), walked = try #require(rows.dropFirst().first)
+    #expect(pointed.unfolds && walked.unfolds)
+    if chosen.hover { model.hoverID = pointed.id }
+    if chosen.keyboard { model.cursorID = walked.id }
+    let expected = chosen.keyboard ? walked : chosen.hover ? pointed : nil
+    let saved = model.savedIDs
+
+    _ = model.handle(key: KeyEquivalent(Character(key)), characters: key)
+    // H and E finish in a task.
+    if expected != nil, key == "h" { try await until { model.hiddenCount == 1 } }
+    if expected != nil, key == "e" { try await until { !exported.isEmpty } }
+    if expected == nil { try await Task.sleep(for: .milliseconds(100)) }
+    #expect(model.savedIDs == (key == "p" ? saved.union([expected?.id].compactMap { $0 }) : saved))
+    #expect(copied == (key == "c" ? [expected?.item.url].compactMap { $0 } : []))
+    #expect(exported == (key == "e" ? [expected.map { Markdown.fileName($0.item.title) }].compactMap { $0 } : []))
+    #expect(model.expanded == (key == " " ? Set([expected?.id].compactMap { $0 }) : []))
+    #expect(rows.filter { row in !model.entries.contains { $0.id == row.id } }.map(\.id) == (key == "h" ? [expected?.id].compactMap { $0 } : []))
+}
+
+/// A row the pointer was over that is not in the list any more is nothing.
+@MainActor @Test func aRowNoLongerListedIsNotUnderThePointer() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { copied.append($0) }
+    model.hoverID = try #require(model.entries.first).id
+    model.select(Tab.github)
+    _ = model.handle(key: KeyEquivalent("c"), characters: "c")
+    #expect(copied.isEmpty && model.notice == nil)
+}
+
+/// A window that is never put on screen but tells SwiftUI it is, with a pointer of its own,
+/// so hover works as in the open popover. The pointer starts over the list's first row: a
+/// made-up mouseEntered does not bring it in.
+private final class PointerWindow: NSWindow {
+    var pointer = NSPoint(x: 200, y: 530)
+    override var isVisible: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+
+    /// What the content's tracking area hears; `sendEvent` does not pass a made-up move on.
+    func move(to point: NSPoint) throws {
+        pointer = point
+        contentView?.mouseMoved(with: try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+    }
 }
 
 // MARK: Copy and the row menu
@@ -1650,12 +1743,39 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     #expect(copied.count == 1 && model.errorText?.hasPrefix("Could not copy this: it is no longer stored") == true)
 }
 
-/// The menu a right click on a row of the offscreen popover gives, by title.
+/// The menu a right click in the offscreen popover gives, found as AppKit finds it
+/// (`NSView.rightMouseDown`): the view under the pointer first, then up the responder chain.
 @MainActor private func rowMenu(_ model: AppModel, y: CGFloat) throws -> NSMenu? {
-    let (window, host) = offscreen(model)
+    try rowMenu(in: offscreen(model).window, y: y)
+}
+
+@MainActor private func rowMenu(in window: NSWindow, y: CGFloat) throws -> NSMenu? {
     let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 200, y: y), modifierFlags: [], timestamp: 0,
                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    return host.menu(for: event) ?? host.hitTest(event.locationInWindow)?.menu(for: event)
+    var responder: NSResponder? = window.contentView?.superview?.hitTest(event.locationInWindow)
+    while let view = responder as? NSView {
+        if let menu = view.menu(for: event) { return menu }
+        responder = view.nextResponder
+    }
+    return nil
+}
+
+/// The menu acts on the row that was clicked: down the list, each row's Copy link gives that
+/// row's url, in the list's order, whatever the keyboard has chosen.
+@MainActor @Test func theRowMenuActsOnTheClickedRow() async throws {
+    let model = AppModel(demo: true)
+    model.frozenTime = 1000
+    await model.start()
+    var copied: [String] = []
+    model.copy = { if copied.last != $0 { copied.append($0) } }
+    model.pose(tab: .github, cursor: model.repos[.weekly]?.last?.id)
+    let window = offscreen(model).window
+    for y in stride(from: 540.0, to: 90, by: -20) {
+        let menu = try #require(try rowMenu(in: window, y: y))
+        #expect(menu.items.first?.title == "Open")
+        menu.performActionForItem(at: 1)
+    }
+    #expect(copied.count > 3 && copied == model.entries.prefix(copied.count).map(\.item.url))
 }
 
 /// A right click on a row gives the row's menu, elsewhere the gear's. Only Saved exports.

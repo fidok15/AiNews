@@ -136,10 +136,11 @@ uses another database file.
 - Keyboard: the arrows move through the list and between tabs, return opens a link, C copies
   it, P pins, H hides it (not on Saved), space unfolds a row that has more to show (a paper's abstract, a story's
   summary and its other sources), D, W and M pick the period, on Saved 1, 2, 3 and 4 pick
-  All, News, Papers and GitHub and E exports the selected row, R refreshes, / or Command-F
+  All, News, Papers and GitHub and E exports the row, R refreshes, / or Command-F
   searches, escape closes the search, then folds rows back, then clears the topic filter,
-  then closes. When a switch has the keyboard focus (after Tab), space presses the switch
-  instead; the other keys still work.
+  then closes. C, P, H, E and space act on the row you chose with the arrows or, when there is
+  none, on the row under the pointer. When a switch has the keyboard focus (after Tab), space
+  presses the switch instead; the other keys still work.
 - Search narrows the list you are on (on Saved, every section) to rows with the text in the
   title, in a news row's source name or in a repository's description; capitals and accents
   do not matter. While you type, the up and down arrows and return still work on the list. It
