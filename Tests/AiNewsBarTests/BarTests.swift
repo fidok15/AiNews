@@ -1471,6 +1471,10 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
     return (window, host)
 }
 
+@MainActor private func scrollView(in view: NSView) -> NSScrollView? {
+    (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scrollView).first
+}
+
 @MainActor private func textField(in view: NSView) -> NSTextField? {
     (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(textField).first
 }
@@ -1522,6 +1526,20 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
         #expect(model.period == .daily)
     }
 
+    /// The field paints no ground of its own: every bezel the system has for a text field is
+    /// opaque (near-black in dark), a box on the popover's glass. Neither does its editor.
+    @Test func theFieldHasNoOpaqueBox() async throws {
+        _ = NSApplication.shared
+        let model = try await searchModel()
+        model.pose(tab: .news)
+        let (window, host) = offscreen(model)
+        model.openSearch()
+        try await until { host.layoutSubtreeIfNeeded(); return textField(in: host)?.currentEditor() != nil }
+        let field = try #require(textField(in: host))
+        #expect(!field.isBezeled && !field.isBordered && !field.drawsBackground)
+        #expect((window.firstResponder as? NSTextView)?.drawsBackground == false)
+    }
+
     /// Walking far down the list scrolls to the row and leaves the field, scrolled away by
     /// then, the keyboard: typing on must not become shortcuts.
     @Test func theFieldKeepsTheKeyboardWhileTheListScrolls() async throws {
@@ -1534,8 +1552,7 @@ func glassIsNeverPartOfTheEntrance(tab: AiNewsBar.Tab, off: Bool) async throws {
         model.openSearch()
         try await until { host.layoutSubtreeIfNeeded(); return textField(in: host)?.currentEditor() != nil }
         #expect(model.handle(key: .upArrow, characters: "") && model.cursorID == model.entries.last?.id)
-        func scroll(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroll).first }
-        try await until { host.layoutSubtreeIfNeeded(); return (scroll(host)?.contentView.bounds.minY ?? 0) > Layout.popover.height }
+        try await until { host.layoutSubtreeIfNeeded(); return (scrollView(in: host)?.contentView.bounds.minY ?? 0) > Layout.popover.height }
         try await Task.sleep(for: .milliseconds(300))
         #expect(textField(in: host)?.currentEditor() != nil && window.firstResponder is NSText && model.searchFocused)
     }

@@ -496,24 +496,37 @@ struct SectionHeader: View {
     }
 }
 
-/// The line above the list while the search is open: the system's text field, nothing else.
+/// The line above the list while the search is open: the system's text field without its
+/// bezel, which is opaque in every style (near-black in dark), on the fill of a row under
+/// the pointer and as wide. No glass of its own: it scrolls with the rows on the popover's
+/// glass (rules 3 and 4).
 struct SearchField: View {
     @EnvironmentObject private var model: AppModel
     @FocusState private var typing: Bool
 
     var body: some View {
-        // As it goes, the field writes its text back once more: that must not reopen the search.
-        TextField("Search", text: Binding(get: { model.search ?? "" }, set: { if model.search != nil { model.search = $0 } }),
-                  prompt: Text("Search this list"))
-            .textFieldStyle(.roundedBorder)
-            .labelsHidden()
-            .focused($typing)
-            .onAppear { typing = model.searchFocused }
-            // `/` or Command-F again puts the keyboard back; a click elsewhere takes it away.
-            .onChange(of: model.searchFocused) { typing = model.searchFocused }
-            .onChange(of: typing) { model.searchFocused = typing }
-            .padding(.horizontal, Layout.margin)
-            .padding(.vertical, 6)
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            // As it goes, the field writes its text back once more: that must not reopen the search.
+            TextField("Search", text: Binding(get: { model.search ?? "" }, set: { if model.search != nil { model.search = $0 } }),
+                      prompt: Text("Search this list").foregroundStyle(.secondary))
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .focused($typing)
+                .onAppear { typing = model.searchFocused }
+                // `/` or Command-F again puts the keyboard back; a click elsewhere takes it away.
+                .onChange(of: model.searchFocused) { typing = model.searchFocused }
+                .onChange(of: typing) { model.searchFocused = typing }
+        }
+        .font(Face.body)
+        .padding(.horizontal, Layout.margin - Layout.rowInset)
+        .padding(.vertical, 6)
+        .background(concentric(9).fill(Color.primary.opacity(0.08)))
+        // The symbol and the edge are the field too.
+        .contentShape(Rectangle())
+        .onTapGesture { model.searchFocused = true }
+        .padding(.horizontal, Layout.rowInset)
+        .padding(.vertical, 2)
     }
 }
 

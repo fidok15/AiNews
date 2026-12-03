@@ -802,6 +802,12 @@ and Increase Contrast change that glass in the system, not in this code.
    matches), and none reads `No matches for "x".`. A tab change keeps the text, closing the
    popover clears it. The field sits outside the lazy stack, which drops what scrolls away:
    it must keep the keyboard while the arrows walk far down.
+   It is a `plain` text field beside a `magnifyingglass`, in the system label colours, on the
+   fill of a row under the pointer and as wide. No system bezel: measured in the macOS 27 SDK,
+   `roundedBorder`, `bordered` (either `textInputBorderShape`) and `NSSearchField` all paint
+   the same 98% opaque ground, near-black in dark, and `searchable` places its field only in a
+   toolbar or a sidebar. No glass of its own: the field scrolls with the rows on the popover's
+   glass (rules 3, 4). `theFieldHasNoOpaqueBox` keeps the box out.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
    source status, as plain text (rule 8); when sources failed, the count opens
    the same status list.
