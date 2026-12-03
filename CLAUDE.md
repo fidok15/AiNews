@@ -250,8 +250,16 @@ Single SQLite file at `~/Library/Application Support/AiNews/ainews.sqlite`
   cluster, and a story with any marked row is left out, whatever its `cluster_id` or lead is by
   now. After clustering the refresh marks the rows that joined a hidden story
   (`Store.hideJoined`), so it stays hidden when the rows it was hidden with leave it or the
-  window. A saved item is never marked: `hide` returns false for it. Added after the first version of
-  the schema as a new table, so opening an older database touches no row.
+  window. A saved item is never marked: `hide` returns false for it. `unhide` also brings back
+  whatever else was hidden of the same story by now, because one marked row keeps a story out.
+  Added after the first version of the schema as a new table, so opening an older database touches no row.
+- `hidden_times(hidden_with, hidden_at)`: when each thing was hidden, for the order of
+  `Store.hidden()`: the hidden things that are still stored as `Hidden` (id, source, title),
+  newest first, a story once, titled by the row it was hidden with, else by another stored row.
+  `hiddenCount` minus those is what is no longer stored. Hidden before this table existed is no
+  row, reads as time 0 and goes last. A table and not a column of `hidden_items`: the version
+  before it inserts into `hidden_items` without naming columns (in every refresh), so one more
+  column would break that version when a failed update puts it back.
 - `settings(key, value)`: the app's refresh settings (`Store.refreshSettings`,
   `Store.setRefreshSettings`, which given the settings it started from writes only the keys
   that changed, so two quick changes never undo each other; `RefreshSettings` in
@@ -685,7 +693,9 @@ accessory; closing it only hides it). It holds the settings the popover has, thr
 same bindings (`AppModel.enabled(_:name:)` for any set of sources, `AppModel.shown(_:)` for a
 topic label), so a change in one shows in the other at once, plus the refresh settings
 that live only here (`AppModel.refreshSetting`): General (Launch at login and
-Check for app updates, bundle only; the version; the database path with Show in Finder;
+Check for app updates, bundle only; the version; the database path with Show in Finder),
+Hidden (one row per hidden thing, `AppModel.hiddenItems`: title, source name, Show again; the
+newest 5, the rest in a `DisclosureGroup` "Show N more"; one line for what is no longer stored;
 "Hidden items: N" with Show all again, disabled at 0),
 Appearance (`AppModel.appearanceSetting`: Theme, Popover background, Accent colour, see
 "Appearance" below), Refresh (Refresh, a radio group: Automatically or Only when I click Refresh, which disables
@@ -816,6 +826,26 @@ and Increase Contrast change that glass in the system, not in this code.
 4. Footer: "Updated 12m ago • Local SQLite • Built with SwiftUI" and the
    source status, as plain text (rule 8); when sources failed, the count opens
    the same status list.
+5. The notice (`Notice`), over the rows just above the footer: what went wrong
+   (`AppModel.errorText`) or what was done (`AppModel.notice`), one `NoticeKind`: done
+   (`checkmark.circle.fill`, system green), hidden (`eye.slash.fill`, secondary, with Undo), error
+   (`exclamationmark.triangle.fill`, the dot's orange, with Dismiss). It is as wide as a row's
+   highlight, with its corners (`concentric(9)`) and its text edge, `Face.body`, a hairline in the
+   rows' separator colour, and its buttons are semibold text with the rows' `Press` style.
+   Its ground is opaque, by the chip rule: `Theme.notice` is the fill of a neutral chip, lettered
+   in the ink. Not a material, which takes the colour of the row under it and greys, so its text
+   would depend on what scrolls there; not glass, which would lie on the popover's glass (rule 3)
+   and must not fade. With no system control and no glass in it, it may fade and move: up 8
+   points while fading in (`Motion.fade`), only the fade under Reduce Motion.
+   `NoticeKind.seconds` is how long it stays: done 2 seconds, hidden 5 because of Undo, an error
+   until Dismiss. While VoiceOver is on, hidden stays too, with Dismiss beside Undo. The time
+   (`AppModel.startNoticeClock`) runs only while the popover is open and starts over when the
+   pointer leaves the notice. Closing the popover drops good news and keeps an error.
+   VoiceOver hears it once, when it is on screen (`AppModel.announce`, high priority because the
+   list changes at the same moment).
+   The overlay comes after the root view's 420 point frame. The header needs about 415 points and
+   has 388, so everything inside that frame is laid out 447 wide and centred: a notice there ran
+   off both sides and lost its corners. `theNoticeIsAsWideAsARow` keeps it inside.
 
 Rows. A semibold title of up to two lines, a line of facts under it, a pin at
 the right. Clicking a row opens its link. Rows are content: no glass (rule 4).
@@ -824,12 +854,12 @@ A right click on a row gives the row's own system menu in place of the gear's
 Pin or Unpin, Hide (not on Saved, disabled on a pinned row: unpin it first), and on Saved
 Export as Markdown…. Hide and H (`AppModel.hide`) hide for good, on News the whole story, also
 from one of its other sources, and select the next row when the arrows chose this one; a held H hides one row only. The
-notice "Hidden" has Undo (`AppModel.hiddenID`, dropped by any other notice) and stays until
-the popover closes. Copy link (and C)
+notice "Hidden" has Undo (`AppModel.hiddenID`, dropped by any other notice). Undo and Command-Z are `AppModel.undoHide`: the last hide since the app
+started that was not shown again, its notice up or not, then the one before it. Copy link (and C)
 copies the url return opens, only a web url (`AppModel.copyLink`). Text reaches the
 pasteboard only through the closure `AppModel.copy`, set in `App.swift`, so tests never
-touch the real one. "Link copied" and "Copied as Markdown" are notices that go by
-themselves after two seconds (`AppModel.say`). Copy link and Hide are also VoiceOver actions.
+touch the real one. "Link copied", "Copied as Markdown", "Hidden" and "Exported …" are notices that
+go by themselves (`AppModel.say`). Copy link and Hide are also VoiceOver actions.
 A pin shows at once; when the store has no such row any more (a cleanup removed
 it while it was on screen), the pin is undone, the lists reload and a notice says so.
 
@@ -880,8 +910,8 @@ it while it was on screen), the pin is undone, the lists reload and a notice say
   write: the app is signed ad hoc, so writing to Downloads itself would ask for folder
   access again after every update. The panel is behind a closure (`AppModel.chooseFile`),
   set in `App.swift`, which closes the popover first, as for Settings, and shows one panel
-  at a time without `runModal`. "Exported <file name>" is `AppModel.notice`, in the error's
-  place from the next time the popover opens until it closes; a failed write is
+  at a time without `runModal`. "Exported <file name>" is `AppModel.notice`, shown
+  the next time the popover opens (its 2 seconds start then); a failed write is
   `errorText`, an alert when the popover is closed. A row the store no longer has is
   handled as for a pin.
 - Unfolding in place replaces the detail sheet: the chevron under the pin
@@ -918,8 +948,8 @@ Settings has Theme, Popover background and Accent colour (`Appearance`, stored i
 
 Colour. Text is `.primary` and `.secondary` (rule 5). The status dot is system
 green and orange, a pinned pin is the system accent, the keyboard outline is
-the system focus colour (rules 10, 11), unless an accent is picked (Appearance). The only colours made here are the accents and the
-chips'. A chip paints its own opaque fill (white with its tint at 16% in light,
+the system focus colour (rules 10, 11), unless an accent is picked (Appearance). The only colours made here are the accents, the
+chips' and the notice's ground, a neutral chip's fill. A chip paints its own opaque fill (white with its tint at 16% in light,
 near-black with its tint at 30% in dark) and is lettered in the tint pulled
 towards the ink, so what the glass shows behind it does not decide whether it
 can be read. One tint per source still tells the sources apart. When the tint pulled
@@ -953,7 +983,7 @@ from the first frame and the system popover's own animation is their entrance; t
 filter and the empty state's button (system controls) come and go with no fade
 (`.transition(.identity)`); the period and Saved switches swap with an unanimated opacity
 (`.animation(nil) { $0.opacity(...) }`), so the tab change's animation does not fade them.
-What may fade or move: rows, section headers, chips, text and symbols. A view that holds
+What may fade or move: rows, section headers, chips, text, symbols and the notice. A view that holds
 glass, or a bar, carries `HoldsGlass(name:)`; `glassIsNeverPartOfTheEntrance` fails when
 one of them sits inside `Entrance`, and when a mark its case lays out (the empty state's
 Turn on button among them) was not seen. Its opacity and transitions are not checked by a test.
@@ -986,7 +1016,7 @@ Rules:
   link, C copies it, P pins, H hides (not on Saved, not a pinned row), space unfolds a row that has something to unfold (`Entry.unfolds`,
   the chevron's condition; else it does nothing), D, W and M pick the period, on Saved 1, 2, 3
   and 4 pick All, News, Papers and GitHub and E exports the row, R refreshes,
-  `/` or Command-F searches, escape closes the search, then folds everything back, then
+  Command-Z undoes the last hide, `/` or Command-F searches, escape closes the search, then folds everything back, then
   clears the topic filter, then closes.
   C, P, H, E and space act on the row the arrows chose (`cursorID`), else on the row under the
   pointer (`AppModel.hoverID`, set only by the row's `onHover`, so it is the row that shows its
@@ -999,7 +1029,10 @@ Rules:
   nothing does, so a focused picker does not keep the arrows. Space stays the control's.
   While the search field has the keyboard (`AppModel.searchFocused`, set as it opens) the
   handler, where both ways end, takes only up, down, return and escape; every other key
-  types. Keys with Command, Control or Option are no shortcuts, except Command-F. The app
+  types. Keys with Command, Control or Option are no shortcuts, except Command-F and Command-Z,
+  which the key monitor has. In the search field Command-Z is the field's own undo: the monitor
+  runs it and calls `didChangeText`, because the field editor's undo posts no text change and
+  SwiftUI would keep the list narrowed to the old text. The app
   delegate sets a main menu that is never shown, only so Command-X, C, V and A work in the field.
   Rows and controls carry VoiceOver labels.
 - Look at the work, and know what each check can show. `--snapshot` renders

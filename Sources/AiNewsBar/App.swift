@@ -82,9 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Whether the model takes a key from the popover's window before the window sees it:
-    /// Command-F always; the list's keys while a control, the search field or nothing has the
-    /// keyboard. From the search field the model takes only up, down, return and escape
-    /// (`AppModel.handle`), and none while an input method composes: they are its keys then.
+    /// Command-F always; Command-Z, which brings back what was hidden last, and in the search
+    /// field is the field's own undo; the list's keys while a control, the search field or
+    /// nothing has the keyboard. From the search field the model takes only up, down,
+    /// return and escape (`AppModel.handle`), and none while an input method composes: they are
+    /// its keys then.
     static func takes(_ event: NSEvent, in window: NSWindow, _ model: AppModel) -> Bool {
         guard let character = event.charactersIgnoringModifiers?.first else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -93,6 +95,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return true
         }
         let responder = window.firstResponder
+        if modifiers == .command, character == "z" {
+            if !model.searchFocused {
+                model.undoHide()
+            } else if let editor = responder as? NSTextView, !editor.hasMarkedText() {
+                editor.undoManager?.undo()
+                // Its undo says nothing, so SwiftUI would keep the list narrowed to the old text.
+                editor.didChangeText()
+            }
+            return true
+        }
         guard responder is NSControl || responder is NSText || responder === window,
               (responder as? NSTextView)?.hasMarkedText() != true,
               modifiers.isDisjoint(with: [.command, .control, .option]), character != " " else { return false }

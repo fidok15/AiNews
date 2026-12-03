@@ -5,6 +5,13 @@ public struct StoreError: Error, CustomStringConvertible {
     public let description: String
 }
 
+/// One thing the user hid (`Store.hidden`): `id` is what `Store.unhide` takes.
+public struct Hidden: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let source: String
+    public let title: String
+}
+
 /// The single SQLite file behind everything. An actor, so it is safe to call from async code.
 public actor Store {
     public static var defaultPath: String {
@@ -59,6 +66,9 @@ public actor Store {
             CREATE TABLE IF NOT EXISTS shown_topics (topic TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS hidden_items (id TEXT PRIMARY KEY, hidden_with TEXT NOT NULL);
+            -- A table of its own, not a column: an older version's inserts into hidden_items name
+            -- no columns, so one more would fail its every refresh.
+            CREATE TABLE IF NOT EXISTS hidden_times (hidden_with TEXT PRIMARY KEY, hidden_at REAL NOT NULL);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -428,15 +438,20 @@ public actor Store {
     /// trends again stays hidden. Saved items are never marked; returns false when this one is
     /// saved or not stored.
     @discardableResult
-    public func hide(id: String) throws -> Bool {
-        try run(
-            """
-            INSERT OR REPLACE INTO hidden_items SELECT id, ?1 FROM items
-            WHERE saved = 0 AND \(Self.story) = (SELECT \(Self.story) FROM items WHERE id = ?1 AND saved = 0)
-            """,
-            [id]
-        )
-        return sqlite3_changes(db) > 0
+    public func hide(id: String, now: Date = Date()) throws -> Bool {
+        var hidden = false
+        try transaction {
+            try run(
+                """
+                INSERT OR REPLACE INTO hidden_items SELECT id, ?1 FROM items
+                WHERE saved = 0 AND \(Self.story) = (SELECT \(Self.story) FROM items WHERE id = ?1 AND saved = 0)
+                """,
+                [id]
+            )
+            hidden = sqlite3_changes(db) > 0
+            if hidden { try run("INSERT OR REPLACE INTO hidden_times VALUES (?, ?)", [id, now.timeIntervalSince1970]) }
+        }
+        return hidden
     }
 
     /// Marks the rows that joined a hidden story. The refresh calls it after clustering, so
@@ -452,12 +467,45 @@ public actor Store {
         )
     }
 
-    /// Undoes `hide(id:)`, the rows that joined the story since included.
+    /// Undoes `hide(id:)`, the rows that joined the story since included. Two stories hidden
+    /// apart can be one by now, and one hidden row keeps a story out (`visible`), so whatever
+    /// else was hidden of the same story comes back with it.
     public func unhide(id: String) throws {
-        try run("DELETE FROM hidden_items WHERE hidden_with = ?", [id])
+        try transaction {
+            try run(
+                """
+                DELETE FROM hidden_items WHERE hidden_with = ?1 OR hidden_with IN (
+                    SELECT hidden_with FROM hidden_items JOIN items USING (id) WHERE \(Self.story) IN (
+                        SELECT \(Self.story) FROM hidden_items JOIN items USING (id) WHERE hidden_with = ?1))
+                """,
+                [id]
+            )
+            try run("DELETE FROM hidden_times WHERE hidden_with NOT IN (SELECT hidden_with FROM hidden_items)")
+        }
     }
 
-    public func unhideAll() throws { try run("DELETE FROM hidden_items") }
+    public func unhideAll() throws {
+        try transaction {
+            try run("DELETE FROM hidden_items")
+            try run("DELETE FROM hidden_times")
+        }
+    }
+
+    /// What was hidden and is still stored, newest first, a story once: the row it was hidden
+    /// with, else any other stored row of it. What was hidden before `hidden_times` has no time
+    /// and goes last. `hiddenCount` also counts what is no longer stored.
+    public func hidden() throws -> [Hidden] {
+        // MAX is 1 on the row it was hidden with, and SQLite reads the other columns from the
+        // row the one MAX of a query is on.
+        try run(
+            """
+            SELECT hidden_with, source, title, MAX(id = hidden_with)
+            FROM hidden_items JOIN items USING (id) LEFT JOIN hidden_times USING (hidden_with)
+            GROUP BY hidden_with ORDER BY COALESCE(hidden_at, 0) DESC, hidden_items.rowid DESC
+            """,
+            []
+        ) { Hidden(id: Self.text($0, 0) ?? "", source: Self.text($0, 1) ?? "", title: Self.text($0, 2) ?? "") }
+    }
 
     /// How many times something was hidden: a story counts once, however many rows it has.
     public func hiddenCount() throws -> Int {
