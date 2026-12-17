@@ -3,7 +3,7 @@ import Foundation
 public enum Constants {
     /// The version of the app and the CLI. scripts/release.sh reads it from this line for
     /// the bundle's Info.plist and the release tag, so keep it on one line.
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     /// Items older than this are outside the window: adapters drop them, cleanup deletes them.
     /// Must cover the longest period.
